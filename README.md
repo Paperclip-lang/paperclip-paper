@@ -14,3 +14,7 @@ Add the global commands directory printed by Paperclip to PATH. Paper needs Node
 The `linux/` and `windows/` directories contain the original [Paper v0.2.0 release](https://github.com/nedobylskiy/paper-compiler/releases/tag/v0.2.0) files. The added Linux launcher resolves the global command symlink before invoking the packaged driver. Windows uses the packaged `paper.cmd`.
 
 The root `paperclip.json` is the package manifest. To publish from a registry checkout, run `npm run publish:local -- /path/to/paperclip-paper` with that registry's `PAPERCLIP_DATA_DIR`. The [public `paper@0.2.0` release](https://clip.paperlang.org/package/paper?version=0.2.0) is immutable. Use a new version for a new publication.
+
+## License
+
+This package is licensed under the [Apache License 2.0](LICENSE). The bundled OpenSSL distribution retains its [original license](windows/build/openssl/windows/LICENSE.txt).
