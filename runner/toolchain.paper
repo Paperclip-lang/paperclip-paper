@@ -71,9 +71,10 @@ function installCache(staging: string, destination: string, clang: string, windo
     if (!fs.existsSync(clang)) fail("could not activate the bundled toolchain cache");
 }
 
-export function prepareToolchain(root: string, nativeTarget: bool): Toolchain {
+export function prepareToolchain(root: string, standalone: bool, nativeTarget: bool): Toolchain {
     const override = process.env.PAPER_CLANG;
     if (override.length != 0) return new Toolchain(override, "");
+    if (standalone) return new Toolchain("clang", "");
     if (!nativeTarget) fail("set PAPER_CLANG to a compiler driver for cross-compilation");
     const windows = process.platform == "win32";
     let platform = "linux";

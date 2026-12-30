@@ -199,7 +199,9 @@ function outputPath(opts: Options, extension: string): string {
 function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compilerWindows: bool): i32 {
     let platform = "linux";
     if (compilerWindows) platform = "windows";
-    const root = path.join(packageRoot, platform);
+    const standalone = fs.existsSync(path.join(packageRoot, "runtime", "target.h"));
+    let root = copy packageRoot;
+    if (!standalone) root = path.join(packageRoot, platform);
     let directory = path.join(root, "build");
     let compiler = path.join(directory, "stage2");
     if (compilerWindows) {
@@ -229,7 +231,7 @@ function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compi
         fs.renameSync(source, destination);
         print(destination);
     } else if (status == 0) {
-        const tools = prepareToolchain(packageRoot, hostWindows == windows);
+        const tools = prepareToolchain(packageRoot, standalone, hostWindows == windows);
         const args: string[] = ["--target=" + opts.target, "-std=gnu11", "-Werror=literal-range", copy opts.optimization,
             "-I", path.join(root, "runtime"), copy source];
         if (opts.command == "check") {
@@ -267,8 +269,11 @@ function main(): void {
         usage();
         return;
     }
+    const root = path.dirname(path.dirname(executable()));
     if (args.length == 2 && args[1] == "--version") {
-        print("Paper 0.4.0");
+        const version = path.join(root, "VERSION");
+        if (fs.existsSync(version)) print("Paper " + fs.readFileSync(version, "utf8").trim());
+        else print("Paper 0.4.0");
         return;
     }
     const hostWindows = process.platform == "win32";
@@ -276,6 +281,6 @@ function main(): void {
     let target = "x86_64-unknown-linux-gnu";
     if (compilerWindows) target = "x86_64-w64-windows-gnu";
     const opts = options(args, target);
-    const status = buildOrRun(opts, path.dirname(path.dirname(executable())), hostWindows, compilerWindows);
+    const status = buildOrRun(opts, root, hostWindows, compilerWindows);
     if (status != 0) process.exit(status);
 }

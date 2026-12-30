@@ -13,6 +13,8 @@ Add the global commands directory printed by Paperclip to PATH. The installed `p
 
 The `linux/` and `windows/` directories contain the native compiler and runtime files from [Paper v0.4.0](https://github.com/Paperclip-lang/paper-compiler/releases/tag/v0.4.0). The runner in `runner/` is written in Paper. Its binaries in `bin/` invoke the compiler and Clang directly for `check`, `run`, `build`, and `emit-ir`.
 
+The compiler repository also builds this runner for its standalone archives. In a standalone installation, the runner uses Clang from PATH or from `PAPER_CLANG`.
+
 To rebuild the runner with a working Paper compiler, use `paper build runner/main.paper -O2 -o bin/paper` on Linux or `paper build runner/main.paper -O2 -o bin/paper.exe` on Windows.
 
 The root `paperclip.json` is the package manifest. To publish from a registry checkout, run `npm run publish:local -- /path/to/paperclip-paper` with that registry's `PAPERCLIP_DATA_DIR`. Use a new version for each publication.
