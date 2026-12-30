@@ -17,6 +17,8 @@ class Options {
     stage: string;
     output: string;
     arguments: string[];
+    definitions: string[];
+    link: string[];
 
     constructor(command: string, source: string, target: string) {
         this.command = copy command;
@@ -27,6 +29,8 @@ class Options {
         this.stage = "llvm";
         this.output = "";
         this.arguments = [];
+        this.definitions = [];
+        this.link = [];
     }
 }
 
@@ -36,6 +40,61 @@ function usage(): void {
     print("  paper run <source.paper> [-O0|-O2] [-- arguments...]");
     print("  paper build <source.paper> [-O0|-O2] [--emit native|c|llvm-ir|llvm-bc] [-o output] [--target triple]");
     print("  paper emit-ir <source.paper> [--stage hir|mir|c|llvm] [-O0|-O2] [--target triple]");
+    print("  Native link options: --static-ffi library archive, --link-archive archive, --link-lib name");
+}
+
+function archivePath(value: string): string {
+    const file = path.resolve(value);
+    const extension = path.extname(file);
+    if ((extension != ".a" && extension != ".lib") || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+        fail("expected a static archive: " + value);
+    }
+    return move file;
+}
+
+function staticFfiDefinition(library: string): string {
+    if (library.length == 0) fail("expected a unique FFI library name");
+    const digits = "0123456789abcdef";
+    let result = "-DPAPER_STATIC_FFI_";
+    for (let i: usize = 0; i < library.length; i++) {
+        const byte = library[i] as usize;
+        const high = byte / 16;
+        const low = byte % 16;
+        result = result + digits.slice(high, high + 1) + digits.slice(low, low + 1);
+    }
+    return move result;
+}
+
+function validateStaticFfi(source: string, definitions: string[]): bool {
+    if (definitions.length == 0) return true;
+    const lines = fs.readFileSync(source, "utf8").split("\n");
+    for (let i: usize = 0; i < definitions.length; i++) {
+        const definition = definitions[i];
+        const guard = "#ifdef " + definition.slice(2, definition.length);
+        let found = false;
+        for (let j: usize = 0; j < lines.length; j++) {
+            if (lines[j].trim() == guard) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            print("paper: no FFI declaration matches a selected library");
+            return false;
+        }
+    }
+    return true;
+}
+
+function validLinkLibrary(name: string): bool {
+    if (name.length == 0) return false;
+    for (let i: usize = 0; i < name.length; i++) {
+        const byte = name[i];
+        if ((byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) ||
+            (byte >= 97 && byte <= 122) || byte == 95) continue;
+        if (i == 0 || (byte != 46 && byte != 43 && byte != 45)) return false;
+    }
+    return true;
 }
 
 function options(args: string[], target: string): Options {
@@ -47,6 +106,7 @@ function options(args: string[], target: string): Options {
     const source = fs.realpathSync(args[2]);
     if (path.extname(source) != ".paper" || !fs.statSync(source).isFile()) fail("expected a .paper file");
     const opts = new Options(command, source, target);
+    const canLink = command == "build" || command == "run";
     for (let i: usize = 3; i < args.length; i++) {
         const flag = copy args[i];
         if (flag == "--" && command == "run") {
@@ -66,6 +126,21 @@ function options(args: string[], target: string): Options {
         } else if (flag == "--target" && (command == "build" || command == "emit-ir") && i + 1 < args.length) {
             i++;
             opts.target = copy args[i];
+        } else if (flag == "--static-ffi" && canLink && i + 2 < args.length) {
+            const definition = staticFfiDefinition(args[i + 1]);
+            for (let j: usize = 0; j < opts.definitions.length; j++) {
+                if (opts.definitions[j] == definition) fail("expected a unique FFI library name");
+            }
+            opts.definitions.push(move definition);
+            opts.link.push(archivePath(args[i + 2]));
+            i += 2;
+        } else if (flag == "--link-archive" && canLink && i + 1 < args.length) {
+            i++;
+            opts.link.push(archivePath(args[i]));
+        } else if (flag == "--link-lib" && canLink && i + 1 < args.length) {
+            i++;
+            if (!validLinkLibrary(args[i])) fail("invalid link library name: " + args[i]);
+            opts.link.push("-l" + args[i]);
         } else fail("unknown option " + flag);
     }
     if (opts.target != "x86_64-unknown-linux-gnu" && opts.target != "x86_64-w64-windows-gnu") {
@@ -74,6 +149,7 @@ function options(args: string[], target: string): Options {
     if (opts.format != "native" && opts.format != "c" && opts.format != "llvm-ir" && opts.format != "llvm-bc") {
         fail("unsupported format " + opts.format);
     }
+    if (opts.format != "native" && opts.link.length != 0) fail("native link options require native output");
     if (opts.stage != "hir" && opts.stage != "mir" && opts.stage != "c" && opts.stage != "llvm") {
         fail("unsupported IR stage " + opts.stage);
     }
@@ -240,6 +316,7 @@ function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compi
     const work = fs.mkdtempSync(path.join(temp, ".paper-build-"));
     const source = path.join(work, "program.c");
     let status = compile(compiler, directory, opts, compilerWindows, source, "");
+    if (status == 0 && !validateStaticFfi(source, opts.definitions)) status = 1;
     if (status == 0 && opts.command == "build" && opts.format == "c") {
         fs.renameSync(source, destination);
         print(destination);
@@ -247,6 +324,7 @@ function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compi
         const tools = prepareToolchain(packageRoot, standalone, hostWindows == windows);
         const args: string[] = ["--target=" + opts.target, "-std=gnu11", "-Werror=literal-range", copy opts.optimization,
             "-I", path.join(root, "runtime"), copy source];
+        append(args, opts.definitions);
         if (opts.command == "check") {
             args.push("-fsyntax-only");
             status = runAttached(tools.clang, args, "", "");
@@ -255,7 +333,10 @@ function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compi
             status = runAttached(tools.clang, args, "", "");
         } else {
             const artifact = path.join(work, "program" + extension);
-            if (opts.format == "native") runtimeArguments(args, source, root, tools.openssl, windows);
+            if (opts.format == "native") {
+                runtimeArguments(args, source, root, tools.openssl, windows);
+                append(args, opts.link);
+            }
             else {
                 if (opts.format == "llvm-ir") args.push("-S");
                 else args.push("-c");

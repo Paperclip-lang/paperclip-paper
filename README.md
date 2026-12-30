@@ -17,6 +17,8 @@ The compiler repository also builds this runner for its standalone archives. In 
 
 To rebuild the runner with a working Paper compiler, use `paper build runner/main.paper -O2 -o bin/paper` on Linux or `paper build runner/main.paper -O2 -o bin/paper.exe` on Windows.
 
+When built with a compiler that supports static FFI bindings, the runner accepts `--static-ffi <library> <archive>` on native `build` and `run` commands. It links the selected FFI library and leaves other bindings dynamic. Additional archives and system libraries can be passed with `--link-archive` and `--link-lib`.
+
 The root `paperclip.json` is the package manifest. To publish from a registry checkout, run `npm run publish:local -- /path/to/paperclip-paper` with that registry's `PAPERCLIP_DATA_DIR`. Use a new version for each publication.
 
 ## License
