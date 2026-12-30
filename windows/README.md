@@ -48,6 +48,7 @@ To verify the Windows bootstrap on Linux, set `PAPER_WINDOWS_RUNNER` to a Wine e
 - Scalar types, value structs, fixed arrays and immutable UTF-8 strings. Local inference, definite initialization checks, and lexical scopes.
 - `if`, `while`, C-style `for`, `switch`, `break`, `continue` and `return`. [Switch statements](specs/SPECIFICATION.md#24-switch-statements) support numbers and strings, optional `default` and fallthrough. Left-to-right expression evaluation, short-circuit Booleans, source-located integer traps, checked casts and checked indexing.
 - Managed classes, dynamic arrays, immutable strings, `move`, and deep `copy`. Consuming parameters and owned returns transfer ownership. Classes can define `drop(): void`; drop order follows reverse declaration order, with the method running before owned fields are released. Read and write access summaries for borrowed parameters are inferred transitively.
+- Owned Object literals with inferred fields. A literal such as `let a = { a: 123, b: 'hello' }` infers `a.a` as `i32` and `a.b` as `string`. Fields have identifier names and can contain nested objects. Use `move` to transfer an existing owned value into a field, or `copy` to keep the original. Objects with the same field names and types have the same inferred type. Initializers evaluate in the order written.
 - Scalar native C ABI imports from Linux shared libraries and Windows DLLs inside `unsafe` blocks. Pure functions are checked against inferred effects.
 
 Ownership is checked on a control-flow graph. A backward analysis keeps borrows live until their last possible use. A forward analysis requires a value to be initialized on every incoming path before a read or move. Both analyses include loop back edges, short-circuit expressions, and early exits. Access checks currently use whole owners, including their projections.
@@ -141,7 +142,9 @@ Use `import { Math, console, Time, Instant, Duration } from "std";` or import fr
 
 Import `JSON`, `JsonValue` and `JsonParseResult` from `std:json` or `std`. `JSON.parse(text)` returns a read-only result. Check `ok` before using its `value`. A failure carries `message`, a zero-based UTF-8 byte `offset`, and one-based `line` and byte `column`. The parser validates number syntax, UTF-8 and Unicode escapes and accepts up to 128 levels of nesting.
 
-Use `JSON.kind`, `get`, `has`, `at` and `length` to navigate a parsed value. Missing entries return JSON null, and `get` uses the last occurrence of a repeated key. `asString`, `asBool` and `numberText` extract scalar values. `JSON.stringify` produces compact JSON from parsed values, strings, booleans, numbers, supported value structs and arrays. Parsed values preserve number spelling and object key order. Paper integer values serialize exactly, and nonfinite floats serialize as JSON null.
+Use `JSON.kind`, `get`, `has`, `at` and `length` to navigate a JSON value. Missing entries return JSON null, and `get` uses the last occurrence of a repeated key. `asString`, `asBool` and `numberText` extract scalar values. `JSON.stringify` produces compact JSON from parsed values, strings, booleans, numbers, supported value structs, Objects and arrays. Parsed values preserve number spelling and object key order. Paper integer values serialize exactly, and nonfinite floats serialize as JSON null.
+
+In a `JsonValue` context, object and array literals construct a JSON value directly. For example, `let json: JsonValue = {a: 123, b: 'hello', items: [true, null, {n: 1}]}` accepts nested objects, mixed arrays, and `null`. Object literal keys use Paper identifiers. Use the JSON API to read the resulting value.
 
 Run the [JSON example](examples/json.paper) with `./bin/paper run examples/json.paper`. JSON values own their text in the active memory domain and follow its export policy. Native builds link the JSON runtime from `paper-lang` at `28c398f` automatically. When manually linking IR or bitcode, include `runtime/json.c` and `runtime/memory.c`.
 
@@ -321,3 +324,7 @@ Run `./bin/paper emit-ir source.paper --stage hir` to see function signatures, e
 - `src/lexer.paper` tokenizes source. `src/symbols.paper` resolves imports, signatures and aggregate types.
 - `src/expressions.paper` and `src/statements.paper` check types and build control flow. `src/ownership.paper` verifies initialization and borrow liveness. `src/emitter.paper` emits C and `src/async_emit.paper` generates resumable frames.
 - `runtime/bootstrap.c` handles file I/O, output and generic scratch storage. `runtime/target.h` provides checked arithmetic, OS calls and native ABI support to generated programs.
+
+## License
+
+The Paper compiler is licensed under the [Apache License 2.0](LICENSE). The bundled OpenSSL distribution includes its own license in `build/openssl/windows/LICENSE.txt`.

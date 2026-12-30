@@ -621,8 +621,14 @@ static void encode(Encoder *encoder, const PaperJsonShape *shape, View view, uns
             if (!value(&parser, depth)) fail(encoder->at, parser.error);
         }
         output_slice(out, &in, 0, json->text->length);
-    } else if (shape->kind == SHAPE_RECORD) {
+    } else if (shape->kind == SHAPE_RECORD || shape->kind == SHAPE_OBJECT) {
         if (depth == JSON_MAX_DEPTH) fail(encoder->at, "JSON nesting exceeds 128 levels");
+        if (shape->kind == SHAPE_OBJECT) {
+            void *object;
+            read(view, &object, sizeof(object), encoder->at);
+            paper_domain_export(object, encoder->home, encoder->at);
+            view = (View){ .direct = object };
+        }
         const PaperJsonField *fields = shape->detail;
         output_byte(out, '{');
         for (uint64_t i = 0; i < shape->count; i++) {
@@ -671,4 +677,12 @@ PaperSequence *paper_json_stringify(const void *source, const PaperJsonShape *sh
 #endif
     }
     return finish_output(&out);
+}
+
+JsonValue *paper_json_from_value(const void *source, const PaperJsonShape *shape, PaperDomain *home, const char *at) {
+    return json_value(home, paper_json_stringify(source, shape, home, at), at);
+}
+
+JsonValue *paper_json_null(PaperDomain *home, const char *at) {
+    return json_value(home, null_text(home, at), at);
 }

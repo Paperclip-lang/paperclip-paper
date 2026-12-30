@@ -16,7 +16,7 @@ typedef struct {
 
 enum PaperJsonShapeKind {
     SHAPE_BOOL, SHAPE_SIGNED, SHAPE_UNSIGNED, SHAPE_FLOAT, SHAPE_STRING, SHAPE_VALUE,
-    SHAPE_RECORD, SHAPE_ARRAY, SHAPE_DYNAMIC
+    SHAPE_RECORD, SHAPE_ARRAY, SHAPE_DYNAMIC, SHAPE_OBJECT
 };
 
 typedef struct PaperJsonShape PaperJsonShape;
@@ -43,5 +43,7 @@ PaperSequence *paper_json_as_string(JsonValue *json, PaperDomain *home, const ch
 int32_t paper_json_as_bool(JsonValue *json, const char *at);
 PaperSequence *paper_json_number_text(JsonValue *json, PaperDomain *home, const char *at);
 PaperSequence *paper_json_stringify(const void *source, const PaperJsonShape *shape, PaperDomain *home, const char *at);
+JsonValue *paper_json_from_value(const void *source, const PaperJsonShape *shape, PaperDomain *home, const char *at);
+JsonValue *paper_json_null(PaperDomain *home, const char *at);
 
 #endif

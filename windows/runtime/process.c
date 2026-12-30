@@ -9,6 +9,7 @@
 
 #ifdef _WIN32
 #include <direct.h>
+static SRWLOCK environment_lock = SRWLOCK_INIT;
 #else
 #include <pthread.h>
 
@@ -127,7 +128,9 @@ static char *get_wide_env(const wchar_t *key, const char *at) {
 char *paper_process_getenv(const char *name, const char *at) {
 #ifdef _WIN32
     wchar_t *key = wide(name, "env", at);
+    AcquireSRWLockShared(&environment_lock);
     char *result = get_wide_env(key, at);
+    ReleaseSRWLockShared(&environment_lock);
     free(key);
     return result;
 #else
@@ -143,13 +146,19 @@ void paper_process_setenv(const char *name, const char *value, const char *at) {
 #ifdef _WIN32
     wchar_t *key = wide(name, "env", at);
     wchar_t *data = value ? wide(value, "env", at) : NULL;
-    // Keep the CRT environment used by _wsystem in sync. The Win32
-    // environment additionally distinguishes an empty value from absence.
+    // Keep the CRT environment used by _wsystem in sync. Empty values only
+    // exist in the Win32 environment, so removing one also requires Win32.
+    AcquireSRWLockExclusive(&environment_lock);
     errno_t status = _wputenv_s(key, data ? data : L"");
     if (status) fail(at, "env", strerror(status));
-    if (data && !data[0] && !SetEnvironmentVariableW(key, data)) {
+    if (!data) {
+        if (!SetEnvironmentVariableW(key, NULL) && GetLastError() != ERROR_ENVVAR_NOT_FOUND) {
+            fail(at, "env", "cannot remove environment variable");
+        }
+    } else if (!data[0] && !SetEnvironmentVariableW(key, data)) {
         fail(at, "env", "cannot set empty environment variable");
     }
+    ReleaseSRWLockExclusive(&environment_lock);
     free(data);
     free(key);
 #else
