@@ -1,6 +1,8 @@
 #ifndef PAPER_STRING_TARGET_H
 #define PAPER_STRING_TARGET_H
 
+#include <stdarg.h>
+
 #ifdef P_MEMORY_DOMAINS
 typedef PaperDomain *P_text_home;
 #else
@@ -74,15 +76,61 @@ static inline P_string P_text_range(P_string source, uint64_t start, uint64_t en
     return target;
 }
 
-static inline P_string P_text_concat(P_string left, P_string right, P_text_home home, P_site site) {
-    P_text_export(left, home, site);
-    P_text_export(right, home, site);
-    uint64_t a = P_text_length(left), b = P_text_length(right);
-    if (a > UINT64_MAX - b) P_panic(site, "string length overflow");
-    P_string target = P_text_new(a + b, home, site);
-    P_text_copy_range(target, 0, left, 0, a, site);
-    P_text_copy_range(target, a, right, 0, b, site);
+static inline P_string P_text_join(const P_string *parts, size_t count, P_text_home home, P_site site) {
+    uint64_t length = 0;
+    for (size_t i = 0; i < count; i++) {
+        P_text_export(parts[i], home, site);
+        uint64_t amount = P_text_length(parts[i]);
+        if (length > UINT64_MAX - amount) P_panic(site, "string length overflow");
+        length += amount;
+    }
+    P_string target = P_text_new(length, home, site);
+    uint64_t offset = 0;
+    for (size_t i = 0; i < count; i++) {
+        uint64_t amount = P_text_length(parts[i]);
+        P_text_copy_range(target, offset, parts[i], 0, amount, site);
+        offset += amount;
+    }
     return target;
+}
+
+static inline P_string P_text_concat(P_string left, P_string right, P_text_home home, P_site site) {
+    return P_text_join((P_string[]){left, right}, 2, home, site);
+}
+
+static inline P_string P_text_from_buffer(const char *buffer, size_t length, P_text_home home, P_site site) {
+    P_string text = P_text_new(length, home, site);
+#ifdef P_MEMORY_DOMAINS
+    paper_buffer_write(text->buffer, paper_domain_of(text), 0, buffer, length, P_location(site));
+#else
+    memcpy((unsigned char *)text.data, buffer, (size_t)length);
+#endif
+    return text;
+}
+
+static inline P_string P_text_format(P_text_home home, P_site site, const char *format, ...) {
+    char buffer[64];
+    va_list arguments;
+    va_start(arguments, format);
+    int length = vsnprintf(buffer, sizeof(buffer), format, arguments);
+    va_end(arguments);
+    if (length < 0 || (size_t)length >= sizeof(buffer)) P_panic(site, "cannot format template substitution");
+    return P_text_from_buffer(buffer, (size_t)length, home, site);
+}
+
+static inline P_string P_text_float(P_text_home home, P_site site, double value, int digits) {
+    if (isnan(value)) return P_text_from_buffer("NaN", 3, home, site);
+    if (isinf(value)) return value < 0 ? P_text_from_buffer("-Infinity", 9, home, site)
+                                      : P_text_from_buffer("Infinity", 8, home, site);
+    if (!value) return P_text_from_buffer("0", 1, home, site);
+    char buffer[64];
+    int length = 0;
+    for (int precision = 1; precision <= digits; precision++) {
+        length = snprintf(buffer, sizeof(buffer), "%.*g", precision, value);
+        if (length < 0 || (size_t)length >= sizeof(buffer)) P_panic(site, "cannot format template substitution");
+        if (digits == 9 ? strtof(buffer, NULL) == (float)value : strtod(buffer, NULL) == value) break;
+    }
+    return P_text_from_buffer(buffer, (size_t)length, home, site);
 }
 
 static inline bool P_text_equal(P_string left, P_string right, P_site site) {

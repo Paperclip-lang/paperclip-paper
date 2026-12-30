@@ -6,11 +6,11 @@ The [Paper Language and Runtime Specification](specs/SPECIFICATION.md) is mainta
 
 ## Install from a release
 
-Download `paper-linux-x64.tar.gz` or `paper-windows-x64.zip` from [GitHub Releases](https://github.com/nedobylskiy/paper-compiler/releases), then extract the archive. It contains the bootstrapped x64 compiler, the CLI and the native runtime sources. Install Node.js 20+ and Clang 17+ on Linux or LLVM-MinGW on Windows. The Windows archive includes the static OpenSSL libraries for programs that import `std:http`. On Linux, those programs use the system OpenSSL development package and `pkg-config`.
+Download `paper-linux-x64.tar.gz` or `paper-windows-x64.zip` from [GitHub Releases](https://github.com/Paperclip-lang/paper-compiler/releases), then extract the archive. The current workflow packages the bootstrapped x64 compiler, the native CLI and the runtime sources. Install Clang 17+ on Linux or LLVM-MinGW on Windows. The Windows archive includes the static OpenSSL libraries for programs that import `std:http`. On Linux, those programs use the system OpenSSL development package and `pkg-config`.
 
-From the extracted directory, run `./bin/paper run examples/stdlib.paper` on Linux or `.\bin\paper.cmd run examples\stdlib.paper` on Windows. Set `PAPER_CLANG` if the Clang driver you want to use is outside `PATH`.
+From a native archive, run `./bin/paper run examples/stdlib.paper` on Linux or `.\bin\paper.exe run examples\stdlib.paper` on Windows. The Windows archive also includes `paper.cmd`, which forwards to `paper.exe`. Set `PAPER_CLANG` if the Clang driver you want to use is outside `PATH`. The v0.4.0 archives use the Node.js-based CLI.
 
-The [build workflow](.github/workflows/build-release.yml) verifies bootstrap for both targets and tests the extracted archives. Push a tag beginning with `v`, such as `v0.1.0`, to publish both downloads in a GitHub Release. Normal builds provide the same files as workflow artifacts.
+The [build workflow](.github/workflows/build-release.yml) verifies bootstrap for both targets and tests the native CLI in both extracted archives with Node.js unavailable. Push a tag beginning with `v` to publish both downloads in a GitHub Release. Normal builds provide the same files as workflow artifacts.
 
 ## Build and verify
 
@@ -36,7 +36,7 @@ $env:PAPER_CLANG = "C:\llvm-mingw\bin\x86_64-w64-mingw32-clang.exe"
 node .\test-windows.mjs ..\paper-lang
 ```
 
-The bootstrap builds stage 1 with the reference compiler, runs each successive compiler on the Paper sources, then checks the generated C byte for byte. It publishes the Windows executables and their support library in `build/windows`. The bridge also has a `libpaper-bootstrap.so` filename on Windows so that all generations use the same Paper FFI declarations. Both Windows filenames contain the PE DLL. The command-line driver uses Node.js to launch stage 2 and Clang.
+The bootstrap builds stage 1 with the reference compiler, runs each successive compiler on the Paper sources, then checks the generated C byte for byte. It publishes the Windows executables and their support library in `build/windows`. The bridge also has a `libpaper-bootstrap.so` filename on Windows so that all generations use the same Paper FFI declarations. Both Windows filenames contain the PE DLL. The source-tree CLI uses Node.js to launch stage 2 and Clang during development and tests. Release packaging builds the native CLI from the [Paperclip runner sources](https://github.com/Paperclip-lang/paperclip-paper/tree/main/runner).
 
 `paper` supports `check`, `run`, `build` and `emit-ir`. Build formats are `native`, `c`, `llvm-ir` and `llvm-bc`. `emit-ir --stage c` shows the directly generated C and `--stage llvm` shows Clang's LLVM IR. On Linux, pass `--target x86_64-w64-windows-gnu` to cross-compile Windows programs with LLVM-MinGW in `PAPER_CLANG`.
 
@@ -70,6 +70,24 @@ Export public classes with `export class`. When two modules export the same name
 Use an anonymous `function (x: i32): i32 { return x + 1; }` or an arrow `(x: i32) => x + 1` as a typed callback. Named functions can also be stored, passed and returned. Literals capture copyable locals by value and borrow managed locals until last use. Prefix a literal with `move` to transfer its managed captures into an owning closure. [Capture syntax and lifetimes](specs/SPECIFICATION.md#26-captures-and-closure-lifetimes)
 
 ### Strings
+
+Single and double quotes both produce a `string`. Both support escapes such as `\n`, `\x41`, `\u0041` and `\u{1F642}`. A backslash followed by a line break continues a quoted literal on the next line.
+
+Backtick templates can span lines and interpolate strings, booleans and numeric scalars. Substitutions evaluate from left to right. Use `\${` for a literal interpolation opener and escape a backtick with a backslash.
+
+```typescript
+function counted(parts: string[], count: i32): string {
+    return `${parts[0]}${count * 2}${parts[1]}`;
+}
+
+function main(): void {
+    const name = "Paper";
+    print(`Hello ${name}!`);
+    print(counted`Total ${21}.`);
+}
+```
+
+A template tag is a callable value. Its first parameter is a `string[]` containing the decoded text chunks, including empty chunks at the ends or between substitutions. Each subsequent parameter receives a substitution with its original type. The tag's return type is the type of the tagged expression.
 
 `string` is immutable UTF-8. `.length` counts bytes and indexing returns a `u8`. Use `+` to concatenate, `==` and `!=` for bytewise comparisons, and `slice` or `[start:end]` for checked byte ranges. `trim()` removes surrounding Unicode White_Space. `split(separator)` returns `string[]` and preserves empty fields.
 
