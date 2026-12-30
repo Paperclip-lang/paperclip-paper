@@ -151,6 +151,8 @@ void *paper_thread_frame_new(size_t size, const char *at) {
 
 // Observed workers signal the async executor without touching its task queue.
 static uint64_t worker_progress;
+static void (*worker_wake)(void *);
+static void *worker_wake_state;
 #ifdef _WIN32
 static SRWLOCK worker_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE worker_changed = CONDITION_VARIABLE_INIT;
@@ -185,6 +187,17 @@ uint64_t paper_thread_progress(void) {
     uint64_t progress = worker_progress;
     unlock_workers();
     return progress;
+}
+
+int paper_thread_subscribe(uint64_t progress, void (*wake)(void *), void *state) {
+    lock_workers();
+    int armed = !wake || worker_progress == progress;
+    if (armed) {
+        worker_wake = wake;
+        worker_wake_state = state;
+    }
+    unlock_workers();
+    return armed;
 }
 
 void paper_thread_wait_progress(uint64_t progress, uint64_t timeout, const char *at) {
@@ -232,6 +245,7 @@ static void *run_thread(void *argument) {
         atomic_store_explicit(&thread->done, true, memory_order_release);
         worker_progress++;
         signal_workers();
+        if (worker_wake) worker_wake(worker_wake_state);
         unlock_workers();
     }
     return 0;

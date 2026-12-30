@@ -36,6 +36,11 @@ static inline void P_worker_wait(void *frame, uint64_t timeout) {
     paper_thread_wait_progress(pending->progress, timeout, P_location(pending->site));
 }
 
+static inline int P_worker_subscribe(void *frame, void (*wake)(void *), void *state) {
+    P_worker_frame *pending = frame;
+    return paper_thread_subscribe(pending->progress, wake, state);
+}
+
 static inline Task *P_worker_start_cancelable(void *job, void (*run)(void *),
                                   void (*finish)(void *, void *, PaperDomain *, P_site),
                                   void (*discard)(void *), void (*cancel)(void *),
@@ -54,7 +59,7 @@ static inline Task *P_worker_start_cancelable(void *job, void (*run)(void *),
     pending->cancel = cancel;
     pending->site = site;
     pending->worker = paper_thread_start_observed(worker, P_worker_run, at);
-    paper_task_set_wait(task, P_worker_wait);
+    paper_task_set_wait(task, P_worker_wait, P_worker_subscribe);
     return task;
 }
 

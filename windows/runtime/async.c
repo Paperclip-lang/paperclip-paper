@@ -11,8 +11,10 @@ struct Task {
     size_t result_size;
     Step step;
     Wait wait;
+    int (*subscribe)(void *, void (*)(void *), void *);
     uint64_t (*remaining)(void *);
     Drop drop_result;
+    PaperExternalDriver *driver;
     int queued, done;
 };
 
@@ -26,6 +28,8 @@ struct Channel {
 static Task *first, *last;
 static size_t queued, generation;
 static const char *closed_receive;
+static PaperExternalDriver *external_driver;
+static size_t external_tasks;
 
 static void *allocate(size_t count, size_t size, const char *site) {
     void *pointer = calloc(count, size);
@@ -73,8 +77,50 @@ void *paper_task_frame(Task *task) {
     return task->frame;
 }
 
-void paper_task_set_wait(Task *task, Wait wait) {
+void paper_task_set_wait(Task *task, Wait wait, int (*subscribe)(void *, void (*)(void *), void *)) {
     task->wait = wait;
+    task->subscribe = subscribe;
+}
+
+typedef struct {
+    PaperExternalOperation *operation;
+    uintptr_t result;
+} ExternalFrame;
+
+static int external_step(void *frame, int cancel) {
+    ExternalFrame *external = frame;
+    return external->operation->step(external->operation, cancel, &external->result);
+}
+
+Task *paper_external_task_start(uintptr_t address, const char *site) {
+    PaperExternalOperation *operation = (PaperExternalOperation *)address;
+    if (!operation || !operation->step) {
+        fprintf(stderr, "%s: runtime error: invalid external operation\n", site);
+        exit(1);
+    }
+    PaperExternalDriver *driver = operation->driver;
+    if (driver && (!driver->drive || !driver->wake || (external_driver && external_driver != driver))) {
+        uintptr_t unused = 0;
+        operation->step(operation, 1, &unused);
+        fprintf(stderr, "%s: runtime error: external operations must share one event driver\n", site);
+        exit(1);
+    }
+    Task *task = paper_task_start(sizeof(ExternalFrame), offsetof(ExternalFrame, result),
+                                 sizeof(uintptr_t), external_step, operation->drop_result, site);
+    ExternalFrame *frame = task->frame;
+    frame->operation = operation;
+    task->driver = driver;
+    if (driver) {
+        external_driver = driver;
+        external_tasks++;
+    }
+    return task;
+}
+
+static void release_driver(Task *task) {
+    if (!task->driver) return;
+    if (--external_tasks == 0) external_driver = NULL;
+    task->driver = NULL;
 }
 
 void paper_task_set_timer(Task *task, uint64_t (*remaining)(void *), Wait wait) {
@@ -87,6 +133,7 @@ void paper_task_drop(Task *task) {
     unlink_task(task);
     if (!task->done) {
         generation++;
+        release_driver(task);
         task->step(task->frame, 1);
     }
     else if (task->drop_result) task->drop_result(task->result);
@@ -116,6 +163,17 @@ static int wait_for_progress(void) {
             }
         } else if (task->wait && !worker) worker = task;
     }
+    if (external_driver) {
+        if (!delay) return 1;
+        PaperExternalDriver *driver = external_driver;
+        // Subscribe before blocking so a worker completing between the queue
+        // scan and drive cannot leave the executor stuck in the event loop.
+        if (!worker || worker->subscribe(worker->frame, driver->wake, driver->state)) {
+            driver->drive(driver->state, delay);
+            if (worker) worker->subscribe(worker->frame, NULL, NULL);
+        }
+        return 1;
+    }
     if (!worker && !timer) return 0;
     if (delay) {
         if (worker) worker->wait(worker->frame, delay);
@@ -126,17 +184,25 @@ static int wait_for_progress(void) {
 
 int paper_task_run(Task *root, void *result, const char *site) {
     size_t idle = 0;
+    size_t steps = 0;
     // Poll in FIFO order. Retrying a blocked task does not count as progress.
     while (!root->done && !closed_receive && first) {
         if (idle >= queued) {
             if (!wait_for_progress()) break;
             idle = 0;
+            steps = 0;
+        } else if (external_driver && ++steps >= 64) {
+            external_driver->drive(external_driver->state, 0);
+            steps = 0;
         }
         Task *task = first;
         unlink_task(task);
         size_t before = generation;
         int status = task->step(task->frame, 0);
-        if (status == 1) task->done = 1;
+        if (status == 1) {
+            task->done = 1;
+            release_driver(task);
+        }
         else enqueue(task);
         idle = status || generation != before ? 0 : idle + 1;
     }
