@@ -3,6 +3,6 @@
 .gitattributes text eol=lf
 /README.md text eol=lf
 /paperclip.json text eol=lf
-/bin/paper text eol=lf
-/bin/paper.cmd text eol=crlf
-/bin/paper.mjs text eol=lf
+/bin/paper binary
+/bin/paper.exe binary
+/runner/*.paper text eol=lf

@@ -7,13 +7,15 @@ paperclip install -g paper
 paper run hello.paper
 ```
 
-Add the global commands directory printed by Paperclip to PATH. Paper needs Node.js 20+. The package installs Clang, LLD, the native C build files and OpenSSL through the [toolchain dependency](https://github.com/Paperclip-lang/toolchain). The first run unpacks the native toolchain into the user cache. Set `PAPER_CLANG` explicitly to use your own compiler, including for cross-compilation.
+Add the global commands directory printed by Paperclip to PATH. The installed `paper` is a native executable and runs without Node.js. The package installs Clang, LLD, the native C build files and OpenSSL through the [toolchain dependency](https://github.com/Paperclip-lang/toolchain). The first build unpacks the native toolchain into the user cache with the system `tar`. The Windows runner uses built-in Windows PowerShell to launch child processes with inherited standard streams. Set `PAPER_CLANG` explicitly to use your own compiler, including for cross-compilation.
 
 ## Package contents
 
-The `linux/` and `windows/` directories contain the original [Paper v0.2.0 compiler release](https://github.com/nedobylskiy/paper-compiler/releases/tag/v0.2.0) files. Paperclip package version 0.2.1 adds the toolchain dependency. The launchers in `bin/` configure it before invoking the original compiler driver.
+The `linux/` and `windows/` directories contain the native compiler and runtime files from the original [Paper v0.2.0 compiler release](https://github.com/nedobylskiy/paper-compiler/releases/tag/v0.2.0). The runner in `runner/` is written in Paper. Its binaries in `bin/` invoke the compiler and Clang directly for `check`, `run`, `build`, and `emit-ir`. Package version 0.2.2 ships these native runners.
 
-The root `paperclip.json` is the package manifest. To publish from a registry checkout, run `npm run publish:local -- /path/to/paperclip-paper` with that registry's `PAPERCLIP_DATA_DIR`. The [public `paper@0.2.0` release](https://clip.paperlang.org/package/paper?version=0.2.0) is immutable. Use a new version for a new publication.
+To rebuild the runner with a working Paper compiler, use `paper build runner/main.paper -O2 -o bin/paper` on Linux or `paper build runner/main.paper -O2 -o bin/paper.exe` on Windows.
+
+The root `paperclip.json` is the package manifest. To publish from a registry checkout, run `npm run publish:local -- /path/to/paperclip-paper` with that registry's `PAPERCLIP_DATA_DIR`. Use a new version for each publication.
 
 ## License
 
