@@ -2,6 +2,7 @@ import { fs } from "std:fs";
 import { child_process } from "std:child_process";
 import { io } from "std:io";
 import { bytes } from "std:bytes";
+import { JSON } from "std:json";
 import { path } from "std:path";
 import { process } from "std:process";
 import { executable, fail, runAttached, temporaryRoot } from "./host";
@@ -196,6 +197,18 @@ function outputPath(opts: Options, extension: string): string {
     return move output;
 }
 
+function runnerVersion(root: string): string {
+    const version = path.join(root, "VERSION");
+    if (fs.existsSync(version)) return fs.readFileSync(version, "utf8").trim();
+    const manifest = path.join(root, "paperclip.json");
+    if (!fs.existsSync(manifest)) return "dev";
+    const parsed = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    if (!parsed.ok) fail("invalid Paper package manifest");
+    const name = JSON.get(parsed.value, "version");
+    if (JSON.kind(name) != JSON.String) fail("Paper package manifest is missing its version");
+    return JSON.asString(name);
+}
+
 function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compilerWindows: bool): i32 {
     let platform = "linux";
     if (compilerWindows) platform = "windows";
@@ -271,9 +284,7 @@ function main(): void {
     }
     const root = path.dirname(path.dirname(executable()));
     if (args.length == 2 && args[1] == "--version") {
-        const version = path.join(root, "VERSION");
-        if (fs.existsSync(version)) print("Paper " + fs.readFileSync(version, "utf8").trim());
-        else print("Paper 0.4.0");
+        print("Paper " + runnerVersion(root));
         return;
     }
     const hostWindows = process.platform == "win32";
