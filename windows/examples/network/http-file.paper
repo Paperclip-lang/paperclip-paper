@@ -1,0 +1,36 @@
+import { http, HttpStreamResponse } from "std:http";
+import { io, pipe } from "std:io";
+import { argv } from "std:process";
+
+async function main(): void {
+    const args = argv;
+    if (args.length == 4 && args[1] == "get") {
+        const response = http.getStream(args[2]);
+        print(response.status);
+        if (response.error.length > 0) {
+            print(response.error);
+        } else if (response.status >= 200 && response.status < 300) {
+            const file = io.openWrite(args[3]);
+            const downloaded = await pipe(response.body, file);
+            print(downloaded);
+        }
+        return;
+    }
+    if (args.length == 5 && args[1] == "put") {
+        const file = io.openRead(args[3]);
+        const upload = http.openRequest("PUT", args[2], ["Content-Type: application/octet-stream"]);
+        const uploaded = await pipe(file, upload);
+        const response: HttpStreamResponse = http.readResponse(upload);
+        print(uploaded);
+        print(response.status);
+        if (response.error.length > 0) {
+            print(response.error);
+        } else {
+            const reply = io.openWrite(args[4]);
+            const downloaded = await pipe(response.body, reply);
+            print(downloaded);
+        }
+        return;
+    }
+    print("Usage: http-file get URL DESTINATION | put URL SOURCE REPLY");
+}

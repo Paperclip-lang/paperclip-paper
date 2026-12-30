@@ -1,0 +1,12 @@
+import { dgram, Datagram } from "std:dgram";
+import { console } from "std:console";
+
+function main(): void {
+    const sender = dgram.bind("127.0.0.1", 0);
+    const receiver = dgram.bind("127.0.0.1", 0);
+    dgram.send(sender, "Hello over UDP!", "127.0.0.1", dgram.localPort(receiver));
+
+    const packet: Datagram = dgram.receive(receiver, 4096);
+    print(packet.data);
+    console.log("Sender", packet.address, packet.port);
+}

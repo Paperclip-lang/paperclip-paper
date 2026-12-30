@@ -1,0 +1,15 @@
+import { net } from "std:net";
+
+function main(): void {
+    const listener = net.listen("127.0.0.1", 40420);
+    print("Listening on 127.0.0.1:40420");
+    const client = net.accept(listener);
+
+    // Echo each chunk, then finish the reply when the client signals EOF.
+    while (true) {
+        const chunk = net.read(client, 4096);
+        if (chunk.length == 0) { break; }
+        net.write(client, chunk);
+    }
+    net.shutdown(client);
+}

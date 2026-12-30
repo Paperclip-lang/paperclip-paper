@@ -1,0 +1,44 @@
+import { spawnStream } from "std:child_process";
+import { bytes } from "std:bytes";
+import { io, pipe } from "std:io";
+import { argv, platform } from "std:process";
+
+async function main(): void {
+    const args = argv;
+    if (args.length > 1 && args[1] == "produce") {
+        print("pear");
+        print("apple");
+        return;
+    }
+
+    let sorter = "sort";
+    if (platform == "win32") sorter = "sort.exe";
+    const source = spawnStream(args[0], ["produce"]);
+    const sink = spawnStream(sorter);
+    source.stdin.end();
+
+    const output = io.memory();
+    const sourceErrors = io.memory();
+    const sinkErrors = io.memory();
+    const forward = pipe(source.stdout, sink.stdin, 16);
+    const drain = pipe(sink.stdout, output);
+    const drainSourceErrors = pipe(source.stderr, sourceErrors);
+    const drainSinkErrors = pipe(sink.stderr, sinkErrors);
+    const transferred = await forward;
+    const received = await drain;
+    const sourceErrorBytes = await drainSourceErrors;
+    const sinkErrorBytes = await drainSinkErrors;
+    const sourceStatus = await source.wait();
+    const sinkStatus = await sink.wait();
+    if (sourceErrorBytes != 0) print(bytes.toString(sourceErrors.read()).trim());
+    if (sinkErrorBytes != 0) print(bytes.toString(sinkErrors.read()).trim());
+    if (sourceStatus == 0 && sinkStatus == 0 && transferred > 0 && received > 0) {
+        const lines = bytes.toString(output.read()).trim().split("\n");
+        for (let i: usize = 0; i < lines.length; i++) {
+            print(lines[i].trim());
+        }
+    } else {
+        print(sourceStatus);
+        print(sinkStatus);
+    }
+}

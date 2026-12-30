@@ -1,0 +1,16 @@
+import { net } from "std:net";
+
+function main(): void {
+    const socket = net.connect("127.0.0.1", 40420);
+    net.write(socket, "Hello over TCP!");
+    net.shutdown(socket);
+
+    // The reply may arrive in more than one read.
+    let reply = "";
+    while (true) {
+        const chunk = net.read(socket, 4096);
+        if (chunk.length == 0) { break; }
+        reply = reply + chunk;
+    }
+    print(reply);
+}

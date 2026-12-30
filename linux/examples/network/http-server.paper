@@ -1,0 +1,17 @@
+import { net } from "std:net";
+import { http } from "std:http";
+
+function main(): void {
+    const listener = net.listen("127.0.0.1", 40421);
+    print("Listening on http://127.0.0.1:40421");
+    const client = net.accept(listener);
+    const request = http.readRequest(client);
+
+    if (request.error.length > 0) {
+        http.respond(client, 400, "Bad request");
+    } else if (request.method == "HEAD") {
+        http.respond(client, 200, "");
+    } else {
+        http.respond(client, 200, "Hello over HTTP!", ["Content-Type: text/plain"]);
+    }
+}

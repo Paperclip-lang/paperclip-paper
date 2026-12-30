@@ -1,0 +1,12 @@
+import { http } from "std:http";
+
+function main(): i32 {
+    const response = http.get("http://127.0.0.1:40421/");
+    if (response.error.length > 0) {
+        print(response.error);
+        return 1;
+    }
+    print(response.status);
+    print(response.body);
+    return 0;
+}

@@ -1,0 +1,14 @@
+import { bytes } from "std:bytes";
+import { io, Stream, pipe } from "std:io";
+
+async function main(): void {
+    const source: Stream = io.memory();
+    source.write(bytes.fromString("Paper "));
+    source.write(bytes.fromString("streams"));
+    source.end();
+
+    const sink = io.memory();
+    const transferred = await pipe(source, sink, 4);
+    print(transferred);
+    print(bytes.toString(sink.read()));
+}

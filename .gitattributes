@@ -1,0 +1,5 @@
+# Preserve the original release bytes, including line endings in Windows launchers.
+* -text
+.gitattributes text eol=lf
+/README.md text eol=lf
+/paperclip.json text eol=lf

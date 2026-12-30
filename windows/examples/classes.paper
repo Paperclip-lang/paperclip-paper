@@ -1,0 +1,53 @@
+interface PointsBalance {
+    total(): i32;
+}
+
+class PointsCard {
+    private static issued: i32 = 0;
+    protected points: i32;
+
+    public constructor(points: i32) {
+        this.points = points;
+        PointsCard.issued++;
+    }
+
+    public static issuedCount(): i32 {
+        return PointsCard.issued;
+    }
+
+    public add(): void {
+        this.add(1);
+    }
+
+    add(amount: i32): void {
+        this.points += amount;
+    }
+
+    total(): i32 {
+        return this.points;
+    }
+}
+
+class BonusCard extends PointsCard implements PointsBalance {
+    private bonus: i32;
+
+    constructor(points: i32, bonus: i32) {
+        super(points);
+        this.bonus = bonus;
+    }
+
+    override total(): i32 {
+        return this.points + this.bonus;
+    }
+}
+
+function main(): void {
+    const regular = new PointsCard(10);
+    print(regular.total());
+
+    const bonus = new BonusCard(10, 3);
+    bonus.add();
+    bonus.add(5);
+    print(bonus.total());
+    print(PointsCard.issuedCount());
+}

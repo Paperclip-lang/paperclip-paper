@@ -1,0 +1,16 @@
+import { fs } from "std:fs";
+import { readFile as read } from "std:fs/promises";
+
+async function main(): void {
+    const directory = fs.mkdtempSync("paper-fs-");
+    const path = directory + "/hello.txt";
+
+    fs.writeFileSync(path, "Hello from Paper\n", "utf8");
+    await fs.promises.appendFile(path, "Written through std:fs");
+    const text = await read(path, { encoding: "utf8" });
+    print(text);
+
+    const stats = fs.statSync(path);
+    print(stats.size);
+    await fs.promises.rm(directory, { recursive: true, force: true });
+}

@@ -1,0 +1,5 @@
+import extension { decorate as wrap } from "./text_tools";
+
+function main(): void {
+    print("Paper".wrap("*"));
+}

@@ -1,0 +1,11 @@
+import { bytes, ByteBuffer } from "std:bytes";
+
+function main(): void {
+    const header: ByteBuffer = bytes.alloc(6);
+    bytes.writeU16BE(header, 0, 7);
+    bytes.writeU32LE(header, 2, 16909060);
+
+    print(bytes.readU16BE(header, 0));
+    print(bytes.readU32LE(header, 2));
+    print(bytes.readU32BE(header, 2));
+}

@@ -1,0 +1,19 @@
+import { dns } from "std:dns";
+import { process } from "std:process";
+import { console } from "std:console";
+
+function main(): void {
+    const addresses = dns.lookup("localhost", 4);
+    for (let i: usize = 0; i < addresses.length; i++) {
+        console.log("IPv4 address", addresses[i]);
+    }
+    console.log("Reverse lookup", dns.reverse("127.0.0.1"));
+
+    const args = process.argv;
+    if (args.length > 1) {
+        const servers = dns.resolveNs(args[1]);
+        for (let i: usize = 0; i < servers.length; i++) {
+            console.log("Nameserver", servers[i]);
+        }
+    }
+}
