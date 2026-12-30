@@ -19,9 +19,12 @@ function verify(file: string, expected: string, windows: bool): void {
     if (windows) {
         process.env.PAPER_DRIVER_ARCHIVE = copy file;
         const result = child_process.spawnSync(windowsPowerShell(), ["-NoLogo", "-NoProfile", "-NonInteractive",
-            "-Command", "(Get-FileHash -Algorithm SHA256 -LiteralPath $env:PAPER_DRIVER_ARCHIVE).Hash.ToLowerInvariant()"]);
+            "-Command", "$ErrorActionPreference='Stop'; $stream=[IO.File]::OpenRead($env:PAPER_DRIVER_ARCHIVE); " +
+            "try { $hash=[Security.Cryptography.SHA256]::Create().ComputeHash($stream); " +
+            "[BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant() } finally { $stream.Dispose() }"]);
         process.env.unset("PAPER_DRIVER_ARCHIVE");
-        if (result.status != 0 || result.stdout.trim() != expected) fail("bundled toolchain archive checksum mismatch");
+        if (result.status != 0) fail("could not verify the bundled toolchain: " + result.error + result.stderr);
+        if (result.stdout.trim() != expected) fail("bundled toolchain archive checksum mismatch");
     } else {
         const result = child_process.spawnSync("sha256sum", ["--", copy file]);
         if (result.status != 0 || result.stdout.length < 64 || result.stdout[0:64] != expected) {
