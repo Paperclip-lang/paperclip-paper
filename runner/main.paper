@@ -94,10 +94,12 @@ function compile(compiler: string, directory: string, opts: Options, windows: bo
     if (windows && process.platform != "win32") process.env.PAPER_BOOT_SOURCE = "Z:" + opts.source;
     else process.env.PAPER_BOOT_SOURCE = copy opts.source;
     process.env.PAPER_BOOT_IR = copy stage;
+    process.env.PAPER_BOOT_TARGET = copy opts.target;
     const args: string[] = [];
     const status = execute(compiler, args, windows, directory, output);
     process.env.unset("PAPER_BOOT_SOURCE");
     process.env.unset("PAPER_BOOT_IR");
+    process.env.unset("PAPER_BOOT_TARGET");
     return status;
 }
 
