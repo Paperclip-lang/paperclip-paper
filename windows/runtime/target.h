@@ -7,6 +7,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <errno.h>
 #endif
 #include <inttypes.h>
 #include <math.h>
@@ -248,6 +249,73 @@ static inline uint64_t P_duration_fromSeconds(uint64_t value, P_site at) { retur
 static inline uint64_t P_duration_toNanoseconds(uint64_t value, P_site at) { (void)at; return value; }
 static inline double P_duration_toMilliseconds(uint64_t value, P_site at) { (void)at; return (double)value / 1000000.0; }
 static inline double P_duration_toSeconds(uint64_t value, P_site at) { (void)at; return (double)value / 1000000000.0; }
+
+static inline void P_wait_nanoseconds(uint64_t nanoseconds, P_site at) {
+#ifdef _WIN32
+    HANDLE timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                         TIMER_MODIFY_STATE | SYNCHRONIZE);
+    if (!timer) timer = CreateWaitableTimerW(NULL, FALSE, NULL);
+    if (!timer) P_panic(at, "cannot create sleep timer");
+    // Relative due times are negative, in 100 ns units. Round up without overflowing.
+    LARGE_INTEGER due;
+    due.QuadPart = -(LONGLONG)(nanoseconds / 100 + (nanoseconds % 100 != 0));
+    BOOL armed = SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE);
+    DWORD status = armed ? WaitForSingleObject(timer, INFINITE) : WAIT_FAILED;
+    CloseHandle(timer);
+    if (status != WAIT_OBJECT_0) P_panic(at, "cannot wait for sleep timer");
+#else
+    struct timespec delay = {
+        .tv_sec = nanoseconds / UINT64_C(1000000000),
+        .tv_nsec = nanoseconds % UINT64_C(1000000000),
+    };
+    if (nanosleep(&delay, NULL) && errno != EINTR) P_panic(at, "cannot wait for sleep timer");
+#endif
+}
+
+static inline uint64_t P_sleep_remaining(uint64_t start, uint64_t duration, P_site at) {
+    if (!duration) return 0;
+    uint64_t elapsed = P_time_elapsed(start, at);
+    return elapsed < duration ? duration - elapsed : 0;
+}
+
+static inline void P_time_sleepSync(uint64_t duration, P_site at) {
+    if (!duration) return;
+    uint64_t start = P_time_now(at);
+    for (uint64_t left; (left = P_sleep_remaining(start, duration, at)) != 0;) {
+        P_wait_nanoseconds(left, at);
+    }
+}
+
+#ifdef P_ASYNC
+typedef struct {
+    uint64_t start, duration;
+    P_site site;
+} P_sleep_frame;
+
+static inline uint64_t P_timer_remaining(void *frame) {
+    P_sleep_frame *timer = frame;
+    return P_sleep_remaining(timer->start, timer->duration, timer->site);
+}
+
+static inline int P_timer_step(void *frame, int cancel) {
+    return cancel || P_timer_remaining(frame) == 0;
+}
+
+static inline void P_timer_wait(void *frame, uint64_t delay) {
+    P_sleep_frame *timer = frame;
+    P_wait_nanoseconds(delay, timer->site);
+}
+
+static inline Task *P_time_sleep(uint64_t milliseconds, P_site at, const char *location) {
+    uint64_t duration = P_duration_fromMilliseconds(milliseconds, at);
+    uint64_t start = duration ? P_time_now(at) : 0;
+    Task *task = paper_task_start(sizeof(P_sleep_frame), 0, 0, P_timer_step, NULL, location);
+    P_sleep_frame *timer = paper_task_frame(task);
+    *timer = (P_sleep_frame){start, duration, at};
+    paper_task_set_timer(task, P_timer_remaining, P_timer_wait);
+    return task;
+}
+#endif
 
 static inline void *P_resolve(const char *library, const char *symbol, P_site site) {
 #ifdef _WIN32

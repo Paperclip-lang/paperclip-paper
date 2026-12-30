@@ -31,8 +31,9 @@ static inline int P_worker_step(void *frame, int cancel) {
     return 1;
 }
 
-static inline void P_worker_wait(void *frame) {
-    paper_thread_wait_progress(((P_worker_frame *)frame)->progress);
+static inline void P_worker_wait(void *frame, uint64_t timeout) {
+    P_worker_frame *pending = frame;
+    paper_thread_wait_progress(pending->progress, timeout, P_location(pending->site));
 }
 
 static inline Task *P_worker_start_cancelable(void *job, void (*run)(void *),

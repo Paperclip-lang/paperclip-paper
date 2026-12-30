@@ -24,7 +24,7 @@ void paper_thread_join(Thread *thread, void *result, const char *at);
 Thread *paper_thread_start_observed(void *frame, void (*run)(void *), const char *at);
 int paper_thread_ready(Thread *thread);
 uint64_t paper_thread_progress(void);
-void paper_thread_wait_progress(uint64_t progress);
+void paper_thread_wait_progress(uint64_t progress, uint64_t timeout, const char *at);
 void paper_thread_yield(void);
 
 void P_native_lock(void);

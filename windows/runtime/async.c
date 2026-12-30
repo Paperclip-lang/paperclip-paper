@@ -10,7 +10,8 @@ struct Task {
     void *frame, *result;
     size_t result_size;
     Step step;
-    void (*wait)(void *);
+    Wait wait;
+    uint64_t (*remaining)(void *);
     Drop drop_result;
     int queued, done;
 };
@@ -72,7 +73,12 @@ void *paper_task_frame(Task *task) {
     return task->frame;
 }
 
-void paper_task_set_wait(Task *task, void (*wait)(void *)) {
+void paper_task_set_wait(Task *task, Wait wait) {
+    task->wait = wait;
+}
+
+void paper_task_set_timer(Task *task, uint64_t (*remaining)(void *), Wait wait) {
+    task->remaining = remaining;
     task->wait = wait;
 }
 
@@ -98,15 +104,32 @@ int paper_task_take(Task **owner, void *result) {
     return 1;
 }
 
+static int wait_for_progress(void) {
+    Task *worker = NULL, *timer = NULL;
+    uint64_t delay = UINT64_MAX;
+    for (Task *task = first; task; task = task->next) {
+        if (task->remaining) {
+            uint64_t remaining = task->remaining(task->frame);
+            if (remaining < delay) {
+                delay = remaining;
+                timer = task;
+            }
+        } else if (task->wait && !worker) worker = task;
+    }
+    if (!worker && !timer) return 0;
+    if (delay) {
+        if (worker) worker->wait(worker->frame, delay);
+        else timer->wait(timer->frame, delay);
+    }
+    return 1;
+}
+
 int paper_task_run(Task *root, void *result, const char *site) {
     size_t idle = 0;
     // Poll in FIFO order. Retrying a blocked task does not count as progress.
     while (!root->done && !closed_receive && first) {
         if (idle >= queued) {
-            Task *pending = first;
-            while (pending && !pending->wait) pending = pending->next;
-            if (!pending) break;
-            pending->wait(pending->frame);
+            if (!wait_for_progress()) break;
             idle = 0;
         }
         Task *task = first;

@@ -2,16 +2,20 @@
 #define PAPER_ASYNC_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct Task Task;
 typedef struct Channel Channel;
 typedef void (*Drop)(void *);
 typedef int (*Step)(void *, int);
+typedef void (*Wait)(void *, uint64_t);
 
 Task *paper_task_start(size_t frame_size, size_t result_offset, size_t result_size,
                       Step step, Drop drop_result, const char *site);
 void *paper_task_frame(Task *task);
-void paper_task_set_wait(Task *task, void (*wait)(void *));
+// A worker wait uses UINT64_MAX when there is no timer deadline.
+void paper_task_set_wait(Task *task, Wait wait);
+void paper_task_set_timer(Task *task, uint64_t (*remaining)(void *), Wait wait);
 void paper_task_drop(Task *task);
 int paper_task_take(Task **owner, void *result);
 int paper_task_run(Task *root, void *result, const char *site);

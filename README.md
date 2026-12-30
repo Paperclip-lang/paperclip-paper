@@ -1,6 +1,6 @@
 # Paper for Paperclip
 
-This repository contains the Paperclip package for Paper v0.3.0 on Linux and Windows x64. The compiler source is maintained in [Paperclip-lang/paper-compiler](https://github.com/Paperclip-lang/paper-compiler).
+This repository contains the Paperclip package for Paper v0.4.0 on Linux and Windows x64. The compiler source is maintained in [Paperclip-lang/paper-compiler](https://github.com/Paperclip-lang/paper-compiler).
 
 ```sh
 paperclip install -g paper
@@ -11,7 +11,7 @@ Add the global commands directory printed by Paperclip to PATH. The installed `p
 
 ## Package contents
 
-The `linux/` and `windows/` directories contain the native compiler and runtime files from [Paper v0.3.0](https://github.com/Paperclip-lang/paper-compiler/releases/tag/v0.3.0). The runner in `runner/` is written in Paper. Its binaries in `bin/` invoke the compiler and Clang directly for `check`, `run`, `build`, and `emit-ir`.
+The `linux/` and `windows/` directories contain the native compiler and runtime files from [Paper v0.4.0](https://github.com/Paperclip-lang/paper-compiler/releases/tag/v0.4.0). The runner in `runner/` is written in Paper. Its binaries in `bin/` invoke the compiler and Clang directly for `check`, `run`, `build`, and `emit-ir`.
 
 To rebuild the runner with a working Paper compiler, use `paper build runner/main.paper -O2 -o bin/paper` on Linux or `paper build runner/main.paper -O2 -o bin/paper.exe` on Windows.
 

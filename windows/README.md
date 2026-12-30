@@ -110,6 +110,20 @@ import { fetchAsync } from "@network/fetch/async";
 
 For a bare import, Paper first looks for a source file beside the importing module and then at the project root. The root is the nearest enclosing directory containing `paperclip.json`, with the entry file's directory as the fallback. Paper then searches `paper_modules/` from the importing module's directory upwards. A package's `paperclip.json` maps its public imports through `exports`, or `main` for the root import when `exports` is absent. Explicit `./` and `../` imports resolve relative to the importing file.
 
+### Conditional compilation
+
+Use module-level `when` blocks to select imports and declarations for the compilation target.
+
+```typescript
+when (target.os == "win32") {
+    import { sleepNative } from "./sleep_windows";
+} else when (target.os == "linux") {
+    import { sleepNative } from "./sleep_linux";
+}
+```
+
+Conditions compare `target.os` to `"win32"` or `"linux"` with `==` or `!=`. Blocks can contain nested `when` declarations, and a chain can end with an optional `else` block. The selected declarations belong to the enclosing module. The compiler checks the conditions, declaration structure and balanced delimiters across the branches. It resolves imports, checks bodies and emits code only for the selected branch. The build target comes from `--target` where supplied, including when cross-compiling.
+
 ### Standard library
 
 Use `import { Math, console, Time, Instant, Duration } from "std";` or import from an individual module. Named imports support aliases.
@@ -137,6 +151,8 @@ Use `import { Math, console, Time, Instant, Duration } from "std";` or import fr
 `console.log` and `console.info` write to stdout. `console.warn` and `console.error` write to stderr. They take zero or more scalar or string arguments and write one line with spaces between arguments. Calls infer the `io` effect. Run the [math and console example](examples/stdlib.paper) with `./bin/paper run examples/stdlib.paper`.
 
 `Time.now()` samples the monotonic clock and returns an `Instant`. `Time.elapsed(start)` measures from an earlier instant to now. Both have the `time` effect. `Time.between(start, end)` subtracts two instants and can be called from a `pure` function. `Duration.fromNanoseconds`, `fromMilliseconds` and `fromSeconds` take a `u64`. Durations support checked addition and subtraction. `Duration.toNanoseconds` returns an exact `u64`, while `toMilliseconds` and `toSeconds` return `f64`. Run the [timing example](examples/time.paper) with `./bin/paper run examples/time.paper -O2`.
+
+For blocking delays, call `Time.sleepSync(Duration.fromMilliseconds(250))` or pass a duration constructed with `Duration.fromNanoseconds`. In an async function, `await Time.sleep(250)` waits for 250 milliseconds while other tasks can run. `Time.sleep(ms: u64)` returns a cancellable `Promise<void>`. Zero is valid for both methods. A successful wait honors the requested duration, and OS timer resolution and scheduling can delay resumption.
 
 ### JSON
 

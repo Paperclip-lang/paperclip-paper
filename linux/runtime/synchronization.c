@@ -17,8 +17,10 @@
 #include <process.h>
 #include <windows.h>
 #else
+#include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <time.h>
 #endif
 
 enum { PAPER_MUTEX, PAPER_RWLOCK, PAPER_ATOMIC };
@@ -154,14 +156,27 @@ static SRWLOCK worker_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE worker_changed = CONDITION_VARIABLE_INIT;
 static void lock_workers(void) { AcquireSRWLockExclusive(&worker_lock); }
 static void unlock_workers(void) { ReleaseSRWLockExclusive(&worker_lock); }
-static void wait_workers(void) { SleepConditionVariableSRW(&worker_changed, &worker_lock, INFINITE, 0); }
 static void signal_workers(void) { WakeAllConditionVariable(&worker_changed); }
 #else
 static pthread_mutex_t worker_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t worker_changed = PTHREAD_COND_INITIALIZER;
-static void lock_workers(void) { pthread_mutex_lock(&worker_lock); }
+static pthread_once_t worker_init = PTHREAD_ONCE_INIT;
+static pthread_cond_t worker_changed;
+
+static void init_workers(void) {
+    pthread_condattr_t attributes;
+    if (pthread_condattr_init(&attributes) ||
+        pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC) ||
+        pthread_cond_init(&worker_changed, &attributes)) {
+        fail("<async executor>", "cannot initialize worker condition");
+    }
+    pthread_condattr_destroy(&attributes);
+}
+
+static void lock_workers(void) {
+    pthread_once(&worker_init, init_workers);
+    pthread_mutex_lock(&worker_lock);
+}
 static void unlock_workers(void) { pthread_mutex_unlock(&worker_lock); }
-static void wait_workers(void) { pthread_cond_wait(&worker_changed, &worker_lock); }
 static void signal_workers(void) { pthread_cond_broadcast(&worker_changed); }
 #endif
 
@@ -172,9 +187,32 @@ uint64_t paper_thread_progress(void) {
     return progress;
 }
 
-void paper_thread_wait_progress(uint64_t progress) {
+void paper_thread_wait_progress(uint64_t progress, uint64_t timeout, const char *at) {
     lock_workers();
-    while (worker_progress == progress) wait_workers();
+    if (worker_progress == progress) {
+#ifdef _WIN32
+        uint64_t milliseconds = timeout / 1000000 + (timeout % 1000000 != 0);
+        DWORD wait = timeout == UINT64_MAX ? INFINITE :
+                     milliseconds >= INFINITE ? INFINITE - 1 : (DWORD)milliseconds;
+        if (!SleepConditionVariableSRW(&worker_changed, &worker_lock, wait, 0) &&
+            GetLastError() != ERROR_TIMEOUT) fail(at, "cannot wait for worker progress");
+#else
+        int status;
+        if (timeout == UINT64_MAX) status = pthread_cond_wait(&worker_changed, &worker_lock);
+        else {
+            struct timespec deadline;
+            if (clock_gettime(CLOCK_MONOTONIC, &deadline)) fail(at, "cannot read the monotonic clock");
+            deadline.tv_sec += timeout / UINT64_C(1000000000);
+            deadline.tv_nsec += timeout % UINT64_C(1000000000);
+            if (deadline.tv_nsec >= 1000000000L) {
+                deadline.tv_sec++;
+                deadline.tv_nsec -= 1000000000L;
+            }
+            status = pthread_cond_timedwait(&worker_changed, &worker_lock, &deadline);
+        }
+        if (status && status != ETIMEDOUT) fail(at, "cannot wait for worker progress");
+#endif
+    }
     unlock_workers();
 }
 

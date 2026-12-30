@@ -268,7 +268,7 @@ function main(): void {
         return;
     }
     if (args.length == 2 && args[1] == "--version") {
-        print("Paper 0.2.0");
+        print("Paper 0.4.0");
         return;
     }
     const hostWindows = process.platform == "win32";

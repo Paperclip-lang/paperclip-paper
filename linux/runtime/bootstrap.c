@@ -569,6 +569,20 @@ int32_t paper_ir_stage(void) {
     return 0;
 }
 
+int32_t paper_target_windows(void) {
+    const char *target = getenv("PAPER_BOOT_TARGET");
+    if (target && *target) {
+        if (!strcmp(target, "x86_64-w64-windows-gnu")) return 1;
+        if (!strcmp(target, "x86_64-unknown-linux-gnu")) return 0;
+        die("unsupported compilation target");
+    }
+#ifdef _WIN32
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 void paper_write_json_path(int32_t file) {
     if (muted && !reporting) return;
     const unsigned char *path = (const unsigned char *)find_source(file)->path;
