@@ -1,16 +1,19 @@
 {
   "manifestVersion": 1,
   "name": "paper",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "Apache-2.0",
   "description": "Paper compiler and native runtime sources for Linux and Windows x64.",
   "repository": "https://github.com/Paperclip-lang/paper-compiler",
   "homepage": "https://paperlang.org",
   "bin": {
     "paper": {
-      "linux": "./linux/bin/paper-path",
-      "win32": "./windows/bin/paper.cmd"
+      "linux": "./bin/paper",
+      "win32": "./bin/paper.cmd"
     }
   },
-  "files": ["linux", "windows", "README.md", "LICENSE"]
+  "files": ["bin", "linux", "windows", "README.md", "LICENSE"],
+  "dependencies": {
+    "toolchain": "23.1.8"
+  }
 }

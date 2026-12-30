@@ -7,11 +7,11 @@ paperclip install -g paper
 paper run hello.paper
 ```
 
-Add the global commands directory printed by Paperclip to PATH. Paper needs Node.js 20+ and a native Clang toolchain (Clang 17+ on Linux or LLVM-MinGW on Windows). Set PAPER_CLANG to a compiler driver outside PATH. On Linux, programs that import std:http also need the OpenSSL static development libraries and pkg-config.
+Add the global commands directory printed by Paperclip to PATH. Paper needs Node.js 20+. The package installs Clang, LLD, the native C build files and OpenSSL through the [toolchain dependency](https://github.com/Paperclip-lang/toolchain). The first run unpacks the native toolchain into the user cache. Set `PAPER_CLANG` explicitly to use your own compiler, including for cross-compilation.
 
 ## Package contents
 
-The `linux/` and `windows/` directories contain the original [Paper v0.2.0 release](https://github.com/nedobylskiy/paper-compiler/releases/tag/v0.2.0) files. The added Linux launcher resolves the global command symlink before invoking the packaged driver. Windows uses the packaged `paper.cmd`.
+The `linux/` and `windows/` directories contain the original [Paper v0.2.0 compiler release](https://github.com/nedobylskiy/paper-compiler/releases/tag/v0.2.0) files. Paperclip package version 0.2.1 adds the toolchain dependency. The launchers in `bin/` configure it before invoking the original compiler driver.
 
 The root `paperclip.json` is the package manifest. To publish from a registry checkout, run `npm run publish:local -- /path/to/paperclip-paper` with that registry's `PAPERCLIP_DATA_DIR`. The [public `paper@0.2.0` release](https://clip.paperlang.org/package/paper?version=0.2.0) is immutable. Use a new version for a new publication.
 
