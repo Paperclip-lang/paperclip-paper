@@ -1,0 +1,279 @@
+import { fs } from "std:fs";
+import { child_process } from "std:child_process";
+import { io } from "std:io";
+import { bytes } from "std:bytes";
+import { path } from "std:path";
+import { process } from "std:process";
+import { executable, fail, runAttached, temporaryRoot } from "./host";
+import { prepareToolchain } from "./toolchain";
+
+class Options {
+    command: string;
+    source: string;
+    target: string;
+    optimization: string;
+    format: string;
+    stage: string;
+    output: string;
+    arguments: string[];
+
+    constructor(command: string, source: string, target: string) {
+        this.command = copy command;
+        this.source = copy source;
+        this.target = copy target;
+        this.optimization = "-O0";
+        this.format = "native";
+        this.stage = "llvm";
+        this.output = "";
+        this.arguments = [];
+    }
+}
+
+function usage(): void {
+    print("Usage");
+    print("  paper check <source.paper>");
+    print("  paper run <source.paper> [-O0|-O2] [-- arguments...]");
+    print("  paper build <source.paper> [-O0|-O2] [--emit native|c|llvm-ir|llvm-bc] [-o output] [--target triple]");
+    print("  paper emit-ir <source.paper> [--stage hir|mir|c|llvm] [-O0|-O2] [--target triple]");
+}
+
+function options(args: string[], target: string): Options {
+    const command = copy args[1];
+    if (command != "check" && command != "run" && command != "build" && command != "emit-ir") {
+        fail("unknown command " + command);
+    }
+    if (args.length < 3 || !fs.existsSync(args[2])) fail("expected a .paper file");
+    const source = fs.realpathSync(args[2]);
+    if (path.extname(source) != ".paper" || !fs.statSync(source).isFile()) fail("expected a .paper file");
+    const opts = new Options(command, source, target);
+    for (let i: usize = 3; i < args.length; i++) {
+        const flag = copy args[i];
+        if (flag == "--" && command == "run") {
+            for (let j: usize = i + 1; j < args.length; j++) opts.arguments.push(copy args[j]);
+            break;
+        }
+        if (flag == "-O0" || flag == "-O2") opts.optimization = copy flag;
+        else if (flag == "-o" && command == "build" && i + 1 < args.length) {
+            i++;
+            opts.output = path.resolve(args[i]);
+        } else if (flag == "--emit" && command == "build" && i + 1 < args.length) {
+            i++;
+            opts.format = copy args[i];
+        } else if (flag == "--stage" && command == "emit-ir" && i + 1 < args.length) {
+            i++;
+            opts.stage = copy args[i];
+        } else if (flag == "--target" && (command == "build" || command == "emit-ir") && i + 1 < args.length) {
+            i++;
+            opts.target = copy args[i];
+        } else fail("unknown option " + flag);
+    }
+    if (opts.target != "x86_64-unknown-linux-gnu" && opts.target != "x86_64-w64-windows-gnu") {
+        fail("supported targets are x86_64-unknown-linux-gnu and x86_64-w64-windows-gnu");
+    }
+    if (opts.format != "native" && opts.format != "c" && opts.format != "llvm-ir" && opts.format != "llvm-bc") {
+        fail("unsupported format " + opts.format);
+    }
+    if (opts.stage != "hir" && opts.stage != "mir" && opts.stage != "c" && opts.stage != "llvm") {
+        fail("unsupported IR stage " + opts.stage);
+    }
+    return move opts;
+}
+
+function execute(file: string, args: string[], windows: bool, directory: string, output: string): i32 {
+    if (windows && process.platform != "win32") {
+        const runner = process.env.PAPER_WINDOWS_RUNNER;
+        if (runner.length == 0) fail("Windows executables require a Windows host or PAPER_WINDOWS_RUNNER");
+        const forwarded: string[] = [copy file];
+        for (let i: usize = 0; i < args.length; i++) forwarded.push(copy args[i]);
+        return runAttached(runner, forwarded, directory, output);
+    }
+    return runAttached(file, args, directory, output);
+}
+
+function compile(compiler: string, directory: string, opts: Options, windows: bool, output: string, stage: string): i32 {
+    if (windows && process.platform != "win32") process.env.PAPER_BOOT_SOURCE = "Z:" + opts.source;
+    else process.env.PAPER_BOOT_SOURCE = copy opts.source;
+    process.env.PAPER_BOOT_IR = copy stage;
+    const args: string[] = [];
+    const status = execute(compiler, args, windows, directory, output);
+    process.env.unset("PAPER_BOOT_SOURCE");
+    process.env.unset("PAPER_BOOT_IR");
+    return status;
+}
+
+function feature(lines: string[], name: string): bool {
+    const definition = "#define P_" + name + " 1";
+    for (let i: usize = 0; i < lines.length; i++) {
+        if (lines[i] == definition) return true;
+    }
+    return false;
+}
+
+function append(args: string[], extra: string[]): void {
+    for (let i: usize = 0; i < extra.length; i++) args.push(copy extra[i]);
+}
+
+function tlsArguments(args: string[], bundled: string, configured: string, windows: bool): void {
+    let prefix = copy configured;
+    if (prefix.length == 0) prefix = copy bundled;
+    if (!windows && prefix.length == 0) {
+        const metadata = child_process.spawnSync("pkg-config", ["--static", "--cflags", "--libs", "openssl"]);
+        if (metadata.status != 0) fail("install the OpenSSL development package and pkg-config or set PAPER_OPENSSL_ROOT");
+        const flags = metadata.stdout.trim().split(" ");
+        for (let i: usize = 0; i < flags.length; i++) {
+            const flag = copy flags[i];
+            if (flag == "-lssl") args.push("-l:libssl.a");
+            else if (flag == "-lcrypto") args.push("-l:libcrypto.a");
+            else if (flag.length != 0) args.push(copy flag);
+        }
+        return;
+    }
+    if (!fs.existsSync(path.join(prefix, "include", "openssl", "ssl.h"))) {
+        fail("set PAPER_OPENSSL_ROOT to the target OpenSSL installation with static libraries");
+    }
+    let lib = path.join(prefix, "lib");
+    if (!fs.existsSync(path.join(lib, "libssl.a"))) lib = path.join(prefix, "lib64");
+    const ssl = path.join(lib, "libssl.a");
+    const crypto = path.join(lib, "libcrypto.a");
+    if (!fs.existsSync(ssl) || !fs.existsSync(crypto)) fail("OpenSSL static libraries were not found in " + prefix);
+    append(args, ["-I", path.join(prefix, "include"), copy ssl, copy crypto]);
+    if (windows) append(args, ["-lcrypt32", "-lbcrypt", "-ladvapi32", "-luser32", "-lws2_32"]);
+    else args.push("-pthread");
+}
+
+function runtimeArguments(args: string[], source: string, root: string, openssl: string, windows: bool): void {
+    const input = io.openRead(source);
+    const header = input.read(512);
+    input.close();
+    const lines = bytes.toString(header).split("\n");
+    const names: string[] = ["MEMORY_DOMAINS", "ASYNC", "SYNCHRONIZATION", "JSON", "FS", "PATH", "PROCESS", "CHILD_PROCESS", "NET", "HTTP", "IO"];
+    const files: string[] = ["memory.c", "async.c", "synchronization.c", "json.c", "fs.c", "path.c", "process.c",
+        "child_process.c", "net.c", "http.c", "io.c"];
+    args.push("-lm");
+    for (let i: usize = 0; i < names.length; i++) {
+        if (feature(lines, names[i])) args.push(path.join(root, "runtime", files[i]));
+    }
+    const hasProcess = feature(lines, "PROCESS");
+    const hasChild = feature(lines, "CHILD_PROCESS");
+    if (windows && hasProcess) args.push("-municode");
+    if (!windows && hasChild && !hasProcess) args.push(path.join(root, "runtime", "process.c"));
+    if (!windows && (hasProcess || hasChild || feature(lines, "SYNCHRONIZATION") || feature(lines, "IO"))) {
+        args.push("-pthread");
+    }
+    if (feature(lines, "NET")) {
+        if (windows) append(args, ["-lws2_32", "-ldnsapi"]);
+        else args.push("-lresolv");
+    }
+    if (feature(lines, "HTTP")) {
+        let bundled = copy openssl;
+        if (windows) bundled = path.join(root, "build", "openssl", "windows");
+        args.push(path.join(root, "runtime", "tls.c"));
+        tlsArguments(args, bundled, process.env.PAPER_OPENSSL_ROOT, windows);
+    }
+    if (!windows) args.push("-ldl");
+}
+
+function suffix(format: string, windows: bool): string {
+    if (format == "c") return ".c";
+    if (format == "llvm-ir") return ".ll";
+    if (format == "llvm-bc") return ".bc";
+    if (windows) return ".exe";
+    return "";
+}
+
+function outputPath(opts: Options, extension: string): string {
+    let output = copy opts.output;
+    if (output.length == 0) output = path.resolve(path.basename(opts.source, ".paper") + extension);
+    if (fs.existsSync(output)) output = fs.realpathSync(output);
+    const ext = path.extname(output);
+    const lowercase = bytes.fromString(ext);
+    for (let i: usize = 0; i < lowercase.length; i++) {
+        if (lowercase[i] >= 65 && lowercase[i] <= 90) lowercase[i] = lowercase[i] + 32;
+    }
+    if (bytes.toString(lowercase) == ".paper") fail("refusing to overwrite a Paper source file");
+    return move output;
+}
+
+function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compilerWindows: bool): i32 {
+    let platform = "linux";
+    if (compilerWindows) platform = "windows";
+    const root = path.join(packageRoot, platform);
+    let directory = path.join(root, "build");
+    let compiler = path.join(directory, "stage2");
+    if (compilerWindows) {
+        directory = path.join(directory, "windows");
+        compiler = path.join(directory, "stage2.exe");
+    }
+    if (!fs.existsSync(compiler)) fail("bundled compiler was not found");
+    if (opts.command == "emit-ir" && (opts.stage == "hir" || opts.stage == "mir" || opts.stage == "c")) {
+        let stage = copy opts.stage;
+        if (stage == "c") stage = "";
+        return compile(compiler, directory, opts, compilerWindows, "", stage);
+    }
+
+    const windows = opts.target == "x86_64-w64-windows-gnu";
+    const extension = suffix(opts.format, windows);
+    let destination = "";
+    let temp = temporaryRoot();
+    if (opts.command == "build") {
+        destination = outputPath(opts, extension);
+        temp = path.dirname(destination);
+    }
+    fs.mkdirSync(temp, { recursive: true });
+    const work = fs.mkdtempSync(path.join(temp, ".paper-build-"));
+    const source = path.join(work, "program.c");
+    let status = compile(compiler, directory, opts, compilerWindows, source, "");
+    if (status == 0 && opts.command == "build" && opts.format == "c") {
+        fs.renameSync(source, destination);
+        print(destination);
+    } else if (status == 0) {
+        const tools = prepareToolchain(packageRoot, hostWindows == windows);
+        const args: string[] = ["--target=" + opts.target, "-std=gnu11", "-Werror=literal-range", copy opts.optimization,
+            "-I", path.join(root, "runtime"), copy source];
+        if (opts.command == "check") {
+            args.push("-fsyntax-only");
+            status = runAttached(tools.clang, args, "", "");
+        } else if (opts.command == "emit-ir") {
+            append(args, ["-S", "-emit-llvm", "-o", "-"]);
+            status = runAttached(tools.clang, args, "", "");
+        } else {
+            const artifact = path.join(work, "program" + extension);
+            if (opts.format == "native") runtimeArguments(args, source, root, tools.openssl, windows);
+            else {
+                if (opts.format == "llvm-ir") args.push("-S");
+                else args.push("-c");
+                args.push("-emit-llvm");
+            }
+            append(args, ["-o", copy artifact]);
+            status = runAttached(tools.clang, args, "", "");
+            if (status == 0) {
+                if (opts.command == "run") status = execute(artifact, opts.arguments, windows, "", "");
+                else {
+                    fs.renameSync(artifact, destination);
+                    print(destination);
+                }
+            }
+        }
+    }
+    fs.rmSync(work, { recursive: true, force: true });
+    return status;
+}
+
+function main(): void {
+    const args = process.argv;
+    if (args.length == 1 || args[1] == "--help" || args[1] == "-h") {
+        usage();
+        return;
+    }
+    if (args.length == 2 && args[1] == "--version") {
+        print("Paper 0.2.0");
+        return;
+    }
+    const hostWindows = process.platform == "win32";
+    const compilerWindows = hostWindows || process.env.PAPER_WINDOWS_RUNNER.length != 0;
+    let target = "x86_64-unknown-linux-gnu";
+    if (compilerWindows) target = "x86_64-w64-windows-gnu";
+    const opts = options(args, target);
+    const status = buildOrRun(opts, path.dirname(path.dirname(executable())), hostWindows, compilerWindows);
+    if (status != 0) process.exit(status);
+}

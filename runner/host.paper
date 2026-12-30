@@ -1,0 +1,116 @@
+import { fs } from "std:fs";
+import { path } from "std:path";
+import { process } from "std:process";
+import { console } from "std:console";
+
+export function fail(message: string): void {
+    console.error("paper: " + message);
+    process.exit(1);
+}
+
+export function executable(): string {
+    if (process.platform != "win32" && fs.existsSync("/proc/self/exe")) {
+        return fs.realpathSync("/proc/self/exe");
+    }
+    const argv = process.argv;
+    const entry = copy argv[0];
+    if (fs.existsSync(entry)) return fs.realpathSync(entry);
+    const directories = process.env.PATH.split(";");
+    for (let i: usize = 0; i < directories.length; i++) {
+        const candidate = path.join(directories[i], entry);
+        if (fs.existsSync(candidate)) return fs.realpathSync(candidate);
+        if (fs.existsSync(candidate + ".exe")) return fs.realpathSync(candidate + ".exe");
+    }
+    fail("cannot locate the installed executable");
+    return "";
+}
+
+export function temporaryRoot(): string {
+    if (process.platform == "win32") {
+        const temp = process.env.TEMP;
+        if (temp.length != 0) return path.resolve(temp);
+        const local = process.env.LOCALAPPDATA;
+        if (local.length != 0) return path.resolve(local, "Temp");
+        fail("set TEMP to a writable directory");
+    } else {
+        const temp = process.env.TMPDIR;
+        if (temp.length != 0) return path.resolve(temp);
+        return "/tmp";
+    }
+    return "";
+}
+
+export function windowsPowerShell(): string {
+    const system = process.env.SystemRoot;
+    if (system.length == 0) return "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    return path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
+function shellQuote(value: string): string {
+    let text = "'";
+    let first: usize = 0;
+    for (let i: usize = 0; i < value.length; i++) {
+        if (value[i] == 39) {
+            text = text + value[first:i] + "'\\''";
+            first = i + 1;
+        }
+    }
+    return text + value[first:value.length] + "'";
+}
+
+function windowsQuote(value: string): string {
+    let text = "\"";
+    let first: usize = 0;
+    let slashes: usize = 0;
+    for (let i: usize = 0; i < value.length; i++) {
+        if (value[i] == 92) slashes++;
+        else {
+            if (value[i] == 34) {
+                text = text + value[first:i] + value[i - slashes:i] + "\\\"";
+                first = i + 1;
+            }
+            slashes = 0;
+        }
+    }
+    return text + value[first:value.length] + value[value.length - slashes:value.length] + "\"";
+}
+
+// Keep the streams attached for diagnostics and interactive programs. The
+// Windows host passes the command and its arguments as data to CreateProcess.
+export function runAttached(file: string, args: string[], directory: string, output: string): i32 {
+    if (process.platform == "win32") {
+        let line = "";
+        for (let i: usize = 0; i < args.length; i++) line = line + " " + windowsQuote(args[i]);
+        process.env.PAPER_DRIVER_FILE = copy file;
+        process.env.PAPER_DRIVER_ARGS = move line;
+        process.env.PAPER_DRIVER_DIRECTORY = copy directory;
+        process.env.PAPER_DRIVER_OUTPUT = copy output;
+        const status = process.system("\"\"" + windowsPowerShell() + "\" -NoLogo -NoProfile -NonInteractive -Command \"" +
+            "$ErrorActionPreference = 'Stop'; " +
+            "$info = New-Object System.Diagnostics.ProcessStartInfo; " +
+            "$info.FileName = $env:PAPER_DRIVER_FILE; $info.Arguments = $env:PAPER_DRIVER_ARGS; " +
+            "if ($env:PAPER_DRIVER_DIRECTORY) { $info.WorkingDirectory = $env:PAPER_DRIVER_DIRECTORY }; " +
+            "$info.UseShellExecute = $false; " +
+            "$info.RedirectStandardOutput = [bool]$env:PAPER_DRIVER_OUTPUT; " +
+            "$child = [Diagnostics.Process]::Start($info); " +
+            "if ($info.RedirectStandardOutput) { $out = [IO.File]::Create($env:PAPER_DRIVER_OUTPUT); " +
+            "try { $child.StandardOutput.BaseStream.CopyTo($out) } finally { $out.Dispose() } }; " +
+            "$child.WaitForExit(); exit $child.ExitCode\"\"");
+        process.env.unset("PAPER_DRIVER_FILE");
+        process.env.unset("PAPER_DRIVER_ARGS");
+        process.env.unset("PAPER_DRIVER_DIRECTORY");
+        process.env.unset("PAPER_DRIVER_OUTPUT");
+        if (status < 0) return 1;
+        return status;
+    }
+
+    let command = "exec " + shellQuote(file);
+    for (let i: usize = 0; i < args.length; i++) command = command + " " + shellQuote(args[i]);
+    if (output.length != 0) command = command + " > " + shellQuote(output);
+    if (directory.length != 0) command = "cd " + shellQuote(directory) + " && " + command;
+    const status = process.system(command);
+    if (status < 0) return 1;
+    const signal = status % 128;
+    if (signal != 0) return 128 + signal;
+    return status / 256;
+}

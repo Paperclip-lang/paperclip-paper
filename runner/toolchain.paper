@@ -1,0 +1,114 @@
+import { child_process } from "std:child_process";
+import { fs } from "std:fs";
+import { JSON } from "std:json";
+import { path } from "std:path";
+import { process } from "std:process";
+import { fail, temporaryRoot, windowsPowerShell } from "./host";
+
+export class Toolchain {
+    clang: string;
+    openssl: string;
+
+    constructor(clang: string, openssl: string) {
+        this.clang = copy clang;
+        this.openssl = copy openssl;
+    }
+}
+
+function verify(file: string, expected: string, windows: bool): void {
+    if (windows) {
+        process.env.PAPER_DRIVER_ARCHIVE = copy file;
+        const result = child_process.spawnSync(windowsPowerShell(), ["-NoLogo", "-NoProfile", "-NonInteractive",
+            "-Command", "(Get-FileHash -Algorithm SHA256 -LiteralPath $env:PAPER_DRIVER_ARCHIVE).Hash.ToLowerInvariant()"]);
+        process.env.unset("PAPER_DRIVER_ARCHIVE");
+        if (result.status != 0 || result.stdout.trim() != expected) fail("bundled toolchain archive checksum mismatch");
+    } else {
+        const result = child_process.spawnSync("sha256sum", ["--", copy file]);
+        if (result.status != 0 || result.stdout.length < 64 || result.stdout[0:64] != expected) {
+            fail("bundled toolchain archive checksum mismatch");
+        }
+    }
+}
+
+function cacheRoot(windows: bool): string {
+    if (windows) {
+        const local = process.env.LOCALAPPDATA;
+        if (local.length != 0) return path.resolve(local, "paperclip-toolchain");
+    } else {
+        const cache = process.env.XDG_CACHE_HOME;
+        if (cache.length != 0) return path.resolve(cache, "paperclip-toolchain");
+        const home = process.env.HOME;
+        if (home.length != 0) return path.resolve(home, ".cache", "paperclip-toolchain");
+    }
+    return path.join(temporaryRoot(), "paperclip-toolchain");
+}
+
+function validDigest(digest: string): bool {
+    if (digest.length != 64) return false;
+    for (let i: usize = 0; i < digest.length; i++) {
+        const c = digest[i];
+        if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) return false;
+    }
+    return true;
+}
+
+function installCache(staging: string, destination: string, clang: string, windows: bool): void {
+    // Both paths are next to each other. A concurrent unpack can win the rename.
+    if (windows) {
+        process.env.PAPER_DRIVER_STAGING = copy staging;
+        process.env.PAPER_DRIVER_CACHE = copy destination;
+        const result = child_process.spawnSync(windowsPowerShell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "$ErrorActionPreference='Stop'; [IO.Directory]::Move($env:PAPER_DRIVER_STAGING,$env:PAPER_DRIVER_CACHE)"]);
+        process.env.unset("PAPER_DRIVER_STAGING");
+        process.env.unset("PAPER_DRIVER_CACHE");
+    } else {
+        const result = child_process.spawnSync("mv", ["-T", "--", copy staging, copy destination]);
+    }
+    if (fs.existsSync(staging)) fs.rmSync(staging, { recursive: true, force: true });
+    if (!fs.existsSync(clang)) fail("could not activate the bundled toolchain cache");
+}
+
+export function prepareToolchain(root: string, nativeTarget: bool): Toolchain {
+    const override = process.env.PAPER_CLANG;
+    if (override.length != 0) return new Toolchain(override, "");
+    if (!nativeTarget) fail("set PAPER_CLANG to a compiler driver for cross-compilation");
+    const windows = process.platform == "win32";
+    let platform = "linux";
+    let dependency = "toolchain";
+    let executable = "clang";
+    let tar = "tar";
+    if (windows) {
+        platform = "windows";
+        dependency = "toolchain-windows-x64";
+        executable = "x86_64-w64-mingw32-clang.exe";
+        const system = process.env.SystemRoot;
+        if (system.length != 0) tar = path.join(system, "System32", "tar.exe");
+        else tar = "tar.exe";
+    }
+    const payload = path.join(path.dirname(root), dependency, "payload");
+    const metadata = path.join(payload, "checksums.json");
+    if (!fs.existsSync(metadata)) fail("the toolchain dependency is missing; reinstall with paperclip install -g paper");
+    const parsed = JSON.parse(fs.readFileSync(metadata, "utf8"));
+    if (!parsed.ok) fail("invalid bundled toolchain metadata");
+    const checksum = JSON.get(parsed.value, platform);
+    if (JSON.kind(checksum) != JSON.String) fail("missing bundled toolchain checksum");
+    const digest = JSON.asString(checksum);
+    if (!validDigest(digest)) fail("invalid bundled toolchain checksum");
+    const cache = cacheRoot(windows);
+    const destination = path.join(cache, platform + "-" + digest);
+    const clang = path.join(destination, platform, "bin", executable);
+    if (!fs.existsSync(clang)) {
+        const archive = path.join(payload, platform + ".tar.xz");
+        verify(archive, digest, windows);
+        fs.mkdirSync(cache, { recursive: true });
+        const staging = fs.mkdtempSync(path.join(cache, ".extract-"));
+        const result = child_process.spawnSync(tar, ["-xJf", copy archive, "-C", copy staging]);
+        if (result.status != 0 || !fs.existsSync(path.join(staging, platform, "bin", executable))) {
+            fs.rmSync(staging, { recursive: true, force: true });
+            fail("could not unpack the bundled toolchain: " + result.error + result.stderr);
+        }
+        installCache(staging, destination, clang, windows);
+    }
+    if (windows) return new Toolchain(clang, "");
+    return new Toolchain(clang, path.join(destination, platform, "openssl"));
+}
