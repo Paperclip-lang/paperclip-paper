@@ -101,9 +101,14 @@ export function prepareToolchain(root: string, standalone: bool, platform: strin
     if (!fs.existsSync(metadata)) fail("the toolchain dependency is missing; reinstall with paperclip install -g paper");
     const parsed = JSON.parse(fs.readFileSync(metadata, "utf8"));
     if (!parsed.ok) fail("invalid bundled toolchain metadata");
-    const checksum = JSON.get(parsed.value, platform);
-    if (JSON.kind(checksum) != JSON.String) fail("missing bundled toolchain checksum");
-    const digest = JSON.asString(checksum);
+    let digest = "";
+    try {
+        const checksum = JSON.get(parsed.value, platform);
+        if (JSON.kind(checksum) != JSON.String) fail("missing bundled toolchain checksum");
+        digest = JSON.asString(checksum);
+    } catch (error) {
+        fail("invalid bundled toolchain metadata: " + error.message);
+    }
     if (!validDigest(digest)) fail("invalid bundled toolchain checksum");
     const cache = cacheRoot(windows);
     const destination = path.join(cache, platform + "-" + digest);

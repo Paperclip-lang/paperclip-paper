@@ -302,9 +302,14 @@ function runnerVersion(root: string): string {
     if (!fs.existsSync(manifest)) return "dev";
     const parsed = JSON.parse(fs.readFileSync(manifest, "utf8"));
     if (!parsed.ok) fail("invalid Paper package manifest");
-    const name = JSON.get(parsed.value, "version");
-    if (JSON.kind(name) != JSON.String) fail("Paper package manifest is missing its version");
-    return JSON.asString(name);
+    try {
+        const name = JSON.get(parsed.value, "version");
+        if (JSON.kind(name) != JSON.String) fail("Paper package manifest is missing its version");
+        return JSON.asString(name);
+    } catch (error) {
+        fail("Invalid Paper package manifest: " + error.message);
+    }
+    return "";
 }
 
 when (target.os == "darwin") {
