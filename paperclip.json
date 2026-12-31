@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "name": "paper",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "Apache-2.0",
   "description": "Native Paper compiler runner with Clang and runtime support for Linux and Windows x64.",
   "repository": "https://github.com/Paperclip-lang/paper-compiler",

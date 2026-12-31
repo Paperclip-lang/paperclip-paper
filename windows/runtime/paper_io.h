@@ -29,6 +29,11 @@ void paper_io_retain(PaperIoStream *stream);
 void paper_io_release(PaperIoStream *stream);
 
 size_t paper_io_read(PaperIoStream *stream, char *data, size_t limit, const char *at);
+PaperIoStream *paper_io_open_read_async(const char *path, const char *at);
+bool paper_io_is_open(PaperIoStream *stream, const char *at);
+void paper_io_read_acquire(PaperIoStream *stream, const char *at);
+size_t paper_io_read_acquired(PaperIoStream *stream, char *data, size_t limit, const char *at);
+void paper_io_read_release(PaperIoStream *stream);
 void paper_io_write(PaperIoStream *stream, const char *data, size_t length, const char *at);
 void paper_io_end(PaperIoStream *stream, const char *at);
 void paper_io_close(PaperIoStream *stream, const char *at);

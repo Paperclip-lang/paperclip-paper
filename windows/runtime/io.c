@@ -10,10 +10,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #ifdef _WIN32
 #include <io.h>
-#include <sys/stat.h>
 #include <windows.h>
 #define file_read _read
 #define file_write _write
@@ -128,29 +128,64 @@ PaperIoStream *paper_io_memory(char *data, size_t length, const char *at) {
     return stream;
 }
 
-PaperIoStream *paper_io_open(const char *path, bool writing, const char *at) {
+static PaperIoStream *open_stream(const char *path, bool writing, bool recover, const char *at) {
     int flags = writing ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY;
 #ifdef _WIN32
     int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-    if (!length) fail(at, "open", "expected a valid UTF-8 path");
-    wchar_t *wide = malloc((size_t)length * sizeof(*wide));
-    if (!wide) fail(at, "open", "out of memory");
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, length)) {
-        fail(at, "open", "expected a valid UTF-8 path");
+    if (!length && !recover) fail(at, "open", "expected a valid UTF-8 path");
+    int fd = -1;
+    int error = EINVAL;
+    if (length) {
+        wchar_t *wide = malloc((size_t)length * sizeof(*wide));
+        if (!wide) fail(at, "open", "out of memory");
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, length)) {
+            fd = _wopen(wide, flags | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
+            error = errno;
+        }
+        free(wide);
     }
-    int fd = _wopen(wide, flags | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
-    int error = errno;
-    free(wide);
 #else
     int fd;
-    do fd = open(path, flags | O_CLOEXEC, 0666);
+    do fd = open(path, flags | O_CLOEXEC | (recover ? O_NONBLOCK : 0), 0666);
     while (fd < 0 && errno == EINTR);
     int error = errno;
 #endif
-    if (fd < 0) file_fail(at, "open", error);
+    if (recover && fd >= 0) {
+#ifdef _WIN32
+        struct _stat64 info;
+        int inspected = _fstat64(fd, &info);
+        bool regular = inspected == 0 && (info.st_mode & _S_IFMT) == _S_IFREG;
+#else
+        struct stat info;
+        int inspected = fstat(fd, &info);
+        bool regular = inspected == 0 && S_ISREG(info.st_mode);
+#endif
+        if (!regular) {
+            file_close(fd);
+            fd = -1;
+            error = EINVAL;
+        }
+    }
+    if (fd < 0 && !recover) file_fail(at, "open", error);
     PaperIoStream *stream = stream_new(writing ? IO_FILE_WRITE : IO_FILE_READ, at);
     stream->backend.file = fd;
+    stream->closed = fd < 0;
     return stream;
+}
+
+PaperIoStream *paper_io_open(const char *path, bool writing, const char *at) {
+    return open_stream(path, writing, false, at);
+}
+
+PaperIoStream *paper_io_open_read_async(const char *path, const char *at) {
+    return open_stream(path, false, true, at);
+}
+
+bool paper_io_is_open(PaperIoStream *stream, const char *at) {
+    acquire(stream, at);
+    bool open = !stream->closed;
+    release(stream);
+    return open;
 }
 
 PaperIoStream *paper_io_socket(PaperSocket *socket, const char *at) {
@@ -343,6 +378,21 @@ size_t paper_io_read(PaperIoStream *stream, char *data, size_t limit, const char
     size_t count = read_chunk(stream, data, limit, at);
     release(stream);
     return count;
+}
+
+void paper_io_read_acquire(PaperIoStream *stream, const char *at) {
+    acquire(stream, at);
+    readable(stream, at);
+    paper_io_retain(stream);
+}
+
+size_t paper_io_read_acquired(PaperIoStream *stream, char *data, size_t limit, const char *at) {
+    return read_chunk(stream, data, limit, at);
+}
+
+void paper_io_read_release(PaperIoStream *stream) {
+    release(stream);
+    paper_io_release(stream);
 }
 
 void paper_io_write(PaperIoStream *stream, const char *data, size_t length, const char *at) {

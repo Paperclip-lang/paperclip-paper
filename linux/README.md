@@ -347,6 +347,8 @@ Run the [binary header example](examples/bytes.paper) with `./bin/paper run exam
 
 `std:io` exposes a byte-oriented `Stream` over a memory buffer, file or TCP connection. Use `io.memory(initial?)`, `io.openRead(path)`, `io.openWrite(path)` or `io.socket(move socket)` to create one. Opening a file for writing truncates its contents. A memory stream stores a FIFO of bytes and returns an empty buffer when drained.
 
+In an async function, use `await source.readAsync(size?)` to read one chunk on a native I/O worker. Use `await io.openReadAsync(path)` to open a regular file for reading. If opening fails, it returns a closed stream. Check `file.isOpen()` before reading. An empty chunk from a readable stream marks EOF. Cancelled operations wait for the worker and discard its result; use a stream whose reads can finish on their own when timely cancellation is needed.
+
 - `stream.read(maxBytes?)` returns a `ByteBuffer`, with an empty buffer at EOF. `stream.write(buffer)` writes every byte before returning. Both methods block the caller.
 - `stream.end()` ends writes and leaves reads available on memory or TCP streams. For a file sink it closes the output file. `stream.close()` closes the entire stream.
 - `await io.pipe(source, sink, chunkSize?)` runs on a worker and returns the byte count as `u64`. It completes each write before reading the next chunk and ends the sink at EOF. `io.pipeSync` does the same on the caller's thread. The defaults for reads and pipe chunks are 64 KiB, and the maximum is 16 MiB.
