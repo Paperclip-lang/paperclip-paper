@@ -19,6 +19,7 @@ class Options {
     arguments: string[];
     definitions: string[];
     link: string[];
+    stackTrace: bool;
 
     constructor(command: string, source: string, target: string) {
         this.command = copy command;
@@ -31,6 +32,7 @@ class Options {
         this.arguments = [];
         this.definitions = [];
         this.link = [];
+        this.stackTrace = true;
     }
 }
 
@@ -41,6 +43,7 @@ function usage(): void {
     print("  paper build <source.paper> [-O0|-O2] [--emit native|c|llvm-ir|llvm-bc] [-o output] [--target triple]");
     print("  paper emit-ir <source.paper> [--stage hir|mir|c|llvm] [-O0|-O2] [--target triple]");
     print("  Native link options: --static-ffi library archive, --link-archive archive, --link-lib name");
+    print("  --no-stack-trace  Return empty exception stack traces");
 }
 
 function archivePath(value: string): string {
@@ -114,6 +117,7 @@ function options(args: string[], target: string): Options {
             break;
         }
         if (flag == "-O0" || flag == "-O2") opts.optimization = copy flag;
+        else if (flag == "--no-stack-trace") opts.stackTrace = false;
         else if (flag == "-o" && command == "build" && i + 1 < args.length) {
             i++;
             opts.output = path.resolve(args[i]);
@@ -173,11 +177,14 @@ function compile(compiler: string, directory: string, opts: Options, windows: bo
     else process.env.PAPER_BOOT_SOURCE = copy opts.source;
     process.env.PAPER_BOOT_IR = copy stage;
     process.env.PAPER_BOOT_TARGET = copy opts.target;
+    if (opts.stackTrace) process.env.PAPER_BOOT_STACK_TRACE = "1";
+    else process.env.PAPER_BOOT_STACK_TRACE = "0";
     const args: string[] = [];
     const status = execute(compiler, args, windows, directory, output);
     process.env.unset("PAPER_BOOT_SOURCE");
     process.env.unset("PAPER_BOOT_IR");
     process.env.unset("PAPER_BOOT_TARGET");
+    process.env.unset("PAPER_BOOT_STACK_TRACE");
     return status;
 }
 
