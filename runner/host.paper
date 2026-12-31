@@ -15,11 +15,13 @@ export function executable(): string {
     const argv = process.argv;
     const entry = copy argv[0];
     if (fs.existsSync(entry)) return fs.realpathSync(entry);
-    const directories = process.env.PATH.split(";");
+    let separator = ":";
+    if (process.platform == "win32") separator = ";";
+    const directories = process.env.PATH.split(separator);
     for (let i: usize = 0; i < directories.length; i++) {
         const candidate = path.join(directories[i], entry);
         if (fs.existsSync(candidate)) return fs.realpathSync(candidate);
-        if (fs.existsSync(candidate + ".exe")) return fs.realpathSync(candidate + ".exe");
+        if (process.platform == "win32" && fs.existsSync(candidate + ".exe")) return fs.realpathSync(candidate + ".exe");
     }
     fail("cannot locate the installed executable");
     return "";

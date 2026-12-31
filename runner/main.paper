@@ -143,8 +143,9 @@ function options(args: string[], target: string): Options {
             opts.link.push("-l" + args[i]);
         } else fail("unknown option " + flag);
     }
-    if (opts.target != "x86_64-unknown-linux-gnu" && opts.target != "x86_64-w64-windows-gnu") {
-        fail("supported targets are x86_64-unknown-linux-gnu and x86_64-w64-windows-gnu");
+    if (opts.target != "x86_64-unknown-linux-gnu" && opts.target != "x86_64-w64-windows-gnu" &&
+        opts.target != "aarch64-unknown-linux-gnu" && opts.target != "arm64-apple-darwin") {
+        fail("supported targets are x86_64-unknown-linux-gnu, x86_64-w64-windows-gnu, aarch64-unknown-linux-gnu, arm64-apple-darwin");
     }
     if (opts.format != "native" && opts.format != "c" && opts.format != "llvm-ir" && opts.format != "llvm-bc") {
         fail("unsupported format " + opts.format);
@@ -192,10 +193,14 @@ function append(args: string[], extra: string[]): void {
     for (let i: usize = 0; i < extra.length; i++) args.push(copy extra[i]);
 }
 
-function tlsArguments(args: string[], bundled: string, configured: string, windows: bool): void {
+function tlsArguments(args: string[], bundled: string, configured: string, windows: bool, darwin: bool): void {
     let prefix = copy configured;
     if (prefix.length == 0) prefix = copy bundled;
-    if (!windows && prefix.length == 0) {
+    if (darwin && prefix.length == 0) {
+        const metadata = child_process.spawnSync("pkg-config", ["--variable=prefix", "openssl"]);
+        if (metadata.status == 0) prefix = metadata.stdout.trim();
+    }
+    if (!windows && !darwin && prefix.length == 0) {
         const metadata = child_process.spawnSync("pkg-config", ["--static", "--cflags", "--libs", "openssl"]);
         if (metadata.status != 0) fail("install the OpenSSL development package and pkg-config or set PAPER_OPENSSL_ROOT");
         const flags = metadata.stdout.trim().split(" ");
@@ -217,10 +222,12 @@ function tlsArguments(args: string[], bundled: string, configured: string, windo
     if (!fs.existsSync(ssl) || !fs.existsSync(crypto)) fail("OpenSSL static libraries were not found in " + prefix);
     append(args, ["-I", path.join(prefix, "include"), copy ssl, copy crypto]);
     if (windows) append(args, ["-lcrypt32", "-lbcrypt", "-ladvapi32", "-luser32", "-lws2_32"]);
-    else args.push("-pthread");
+    else if (!darwin) args.push("-pthread");
 }
 
-function runtimeArguments(args: string[], source: string, root: string, openssl: string, windows: bool): void {
+function runtimeArguments(args: string[], source: string, root: string, openssl: string, target: string): void {
+    const windows = target == "x86_64-w64-windows-gnu";
+    const darwin = target == "arm64-apple-darwin";
     const input = io.openRead(source);
     const header = input.read(512);
     input.close();
@@ -236,7 +243,7 @@ function runtimeArguments(args: string[], source: string, root: string, openssl:
     const hasChild = feature(lines, "CHILD_PROCESS");
     if (windows && hasProcess) args.push("-municode");
     if (!windows && hasChild && !hasProcess) args.push(path.join(root, "runtime", "process.c"));
-    if (!windows && (hasProcess || hasChild || feature(lines, "SYNCHRONIZATION") || feature(lines, "IO"))) {
+    if (!windows && !darwin && (hasProcess || hasChild || feature(lines, "SYNCHRONIZATION") || feature(lines, "IO"))) {
         args.push("-pthread");
     }
     if (feature(lines, "NET")) {
@@ -247,9 +254,9 @@ function runtimeArguments(args: string[], source: string, root: string, openssl:
         let bundled = copy openssl;
         if (windows) bundled = path.join(root, "build", "openssl", "windows");
         args.push(path.join(root, "runtime", "tls.c"));
-        tlsArguments(args, bundled, process.env.PAPER_OPENSSL_ROOT, windows);
+        tlsArguments(args, bundled, process.env.PAPER_OPENSSL_ROOT, windows, darwin);
     }
-    if (!windows) args.push("-ldl");
+    if (!windows && !darwin) args.push("-ldl");
 }
 
 function suffix(format: string, windows: bool): string {
@@ -285,9 +292,22 @@ function runnerVersion(root: string): string {
     return JSON.asString(name);
 }
 
-function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compilerWindows: bool): i32 {
+when (target.os == "darwin") {
+    function hostTarget(): string { return "arm64-apple-darwin"; }
+} else when (target.os == "win32") {
+    function hostTarget(): string { return "x86_64-w64-windows-gnu"; }
+} else when (target.arch == "arm64") {
+    function hostTarget(): string { return "aarch64-unknown-linux-gnu"; }
+} else {
+    function hostTarget(): string { return "x86_64-unknown-linux-gnu"; }
+}
+
+function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string): i32 {
+    const compilerWindows = compilerTarget == "x86_64-w64-windows-gnu";
     let platform = "linux";
     if (compilerWindows) platform = "windows";
+    else if (compilerTarget == "aarch64-unknown-linux-gnu") platform = "linux-arm64";
+    else if (compilerTarget == "arm64-apple-darwin") platform = "macos-arm64";
     const standalone = fs.existsSync(path.join(packageRoot, "runtime", "target.h"));
     let root = copy packageRoot;
     if (!standalone) root = path.join(packageRoot, platform);
@@ -296,6 +316,9 @@ function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compi
     if (compilerWindows) {
         directory = path.join(directory, "windows");
         compiler = path.join(directory, "stage2.exe");
+    } else if (platform != "linux") {
+        directory = path.join(directory, platform);
+        compiler = path.join(directory, "stage2");
     }
     if (!fs.existsSync(compiler)) fail("bundled compiler was not found");
     if (opts.command == "emit-ir" && (opts.stage == "hir" || opts.stage == "mir" || opts.stage == "c")) {
@@ -321,9 +344,10 @@ function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compi
         fs.renameSync(source, destination);
         print(destination);
     } else if (status == 0) {
-        const tools = prepareToolchain(packageRoot, standalone, hostWindows == windows);
+        const tools = prepareToolchain(packageRoot, standalone, hostTarget() == opts.target);
         const args: string[] = ["--target=" + opts.target, "-std=gnu11", "-Werror=literal-range", copy opts.optimization,
             "-I", path.join(root, "runtime"), copy source];
+        if (opts.target == "arm64-apple-darwin") args.push("-mmacosx-version-min=11.0");
         append(args, opts.definitions);
         if (opts.command == "check") {
             args.push("-fsyntax-only");
@@ -334,7 +358,7 @@ function buildOrRun(opts: Options, packageRoot: string, hostWindows: bool, compi
         } else {
             const artifact = path.join(work, "program" + extension);
             if (opts.format == "native") {
-                runtimeArguments(args, source, root, tools.openssl, windows);
+                runtimeArguments(args, source, root, tools.openssl, opts.target);
                 append(args, opts.link);
             }
             else {
@@ -368,11 +392,9 @@ function main(): void {
         print("Paper " + runnerVersion(root));
         return;
     }
-    const hostWindows = process.platform == "win32";
-    const compilerWindows = hostWindows || process.env.PAPER_WINDOWS_RUNNER.length != 0;
-    let target = "x86_64-unknown-linux-gnu";
-    if (compilerWindows) target = "x86_64-w64-windows-gnu";
+    let target = hostTarget();
+    if (process.env.PAPER_WINDOWS_RUNNER.length != 0) target = "x86_64-w64-windows-gnu";
     const opts = options(args, target);
-    const status = buildOrRun(opts, root, hostWindows, compilerWindows);
+    const status = buildOrRun(opts, root, target);
     if (status != 0) process.exit(status);
 }
