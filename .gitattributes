@@ -6,3 +6,5 @@
 /bin/paper binary
 /bin/paper.exe binary
 /runner/*.paper text eol=lf
+/scripts/*.mjs text eol=lf
+/packaging/paper-posix text eol=lf

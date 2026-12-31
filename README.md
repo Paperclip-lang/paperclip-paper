@@ -17,7 +17,9 @@ The compiler repository also builds this runner for its standalone archives. In 
 
 To rebuild the runner with a working Paper compiler, use `paper build runner/main.paper -O2 -o bin/paper` on Linux or `paper build runner/main.paper -O2 -o bin/paper.exe` on Windows.
 
-The runner sources also support standalone Linux ARM64 and Apple Silicon archives when built with the corresponding compiler sources. Those archives use the system Clang or `PAPER_CLANG`.
+The runner sources also support Linux ARM64, Apple Silicon and Intel macOS. Standalone archives use the system Clang or `PAPER_CLANG`. A registry package staged from all five compiler archives selects the host toolchain automatically. On macOS, install Xcode Command Line Tools to supply Apple Clang and the SDK.
+
+The compiler workflow stages the registry package with `node scripts/stage-package.mjs <unpacked archives> <new directory> <version>`. Use a Paperclip build that supports the `darwin` bin platform and publish the matching toolchain packages before publishing Paper.
 
 When built with a compiler that supports static FFI bindings, the runner accepts `--static-ffi <library> <archive>` on native `build` and `run` commands. It links the selected FFI library and leaves other bindings dynamic. Additional archives and system libraries can be passed with `--link-archive` and `--link-lib`.
 

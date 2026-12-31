@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+launcher=$0
+while [ -L "$launcher" ]; do
+  target=$(readlink "$launcher")
+  case "$target" in
+    /*) launcher=$target ;;
+    *) launcher=$(dirname "$launcher")/$target ;;
+  esac
+done
+root=$(dirname "$launcher")/..
+case "$(uname -s):$(uname -m)" in
+  Linux:x86_64) platform=linux ;;
+  Linux:aarch64|Linux:arm64) platform=linux-arm64 ;;
+  Darwin:arm64) platform=macos-arm64 ;;
+  Darwin:x86_64) platform=macos-x64 ;;
+  *) printf '%s\n' 'paper: unsupported host' >&2; exit 1 ;;
+esac
+exec "$root/bin/paper-$platform" "$@"

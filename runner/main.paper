@@ -144,8 +144,8 @@ function options(args: string[], target: string): Options {
         } else fail("unknown option " + flag);
     }
     if (opts.target != "x86_64-unknown-linux-gnu" && opts.target != "x86_64-w64-windows-gnu" &&
-        opts.target != "aarch64-unknown-linux-gnu" && opts.target != "arm64-apple-darwin") {
-        fail("supported targets are x86_64-unknown-linux-gnu, x86_64-w64-windows-gnu, aarch64-unknown-linux-gnu, arm64-apple-darwin");
+        opts.target != "aarch64-unknown-linux-gnu" && !darwinTarget(opts.target)) {
+        fail("supported targets are x86_64-unknown-linux-gnu, x86_64-w64-windows-gnu, aarch64-unknown-linux-gnu, arm64-apple-darwin, x86_64-apple-darwin");
     }
     if (opts.format != "native" && opts.format != "c" && opts.format != "llvm-ir" && opts.format != "llvm-bc") {
         fail("unsupported format " + opts.format);
@@ -225,9 +225,13 @@ function tlsArguments(args: string[], bundled: string, configured: string, windo
     else if (!darwin) args.push("-pthread");
 }
 
+function darwinTarget(target: string): bool {
+    return target == "arm64-apple-darwin" || target == "x86_64-apple-darwin";
+}
+
 function runtimeArguments(args: string[], source: string, root: string, openssl: string, target: string): void {
     const windows = target == "x86_64-w64-windows-gnu";
-    const darwin = target == "arm64-apple-darwin";
+    const darwin = darwinTarget(target);
     const input = io.openRead(source);
     const header = input.read(512);
     input.close();
@@ -253,6 +257,10 @@ function runtimeArguments(args: string[], source: string, root: string, openssl:
     if (feature(lines, "HTTP")) {
         let bundled = copy openssl;
         if (windows) bundled = path.join(root, "build", "openssl", "windows");
+        if (darwin && bundled.length == 0) {
+            const candidate = path.join(root, "build", "openssl", platformDirectory(target));
+            if (fs.existsSync(candidate)) bundled = copy candidate;
+        }
         args.push(path.join(root, "runtime", "tls.c"));
         tlsArguments(args, bundled, process.env.PAPER_OPENSSL_ROOT, windows, darwin);
     }
@@ -293,7 +301,11 @@ function runnerVersion(root: string): string {
 }
 
 when (target.os == "darwin") {
-    function hostTarget(): string { return "arm64-apple-darwin"; }
+    when (target.arch == "arm64") {
+        function hostTarget(): string { return "arm64-apple-darwin"; }
+    } else {
+        function hostTarget(): string { return "x86_64-apple-darwin"; }
+    }
 } else when (target.os == "win32") {
     function hostTarget(): string { return "x86_64-w64-windows-gnu"; }
 } else when (target.arch == "arm64") {
@@ -302,12 +314,17 @@ when (target.os == "darwin") {
     function hostTarget(): string { return "x86_64-unknown-linux-gnu"; }
 }
 
+function platformDirectory(target: string): string {
+    if (target == "x86_64-w64-windows-gnu") return "windows";
+    if (target == "aarch64-unknown-linux-gnu") return "linux-arm64";
+    if (target == "arm64-apple-darwin") return "macos-arm64";
+    if (target == "x86_64-apple-darwin") return "macos-x64";
+    return "linux";
+}
+
 function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string): i32 {
-    const compilerWindows = compilerTarget == "x86_64-w64-windows-gnu";
-    let platform = "linux";
-    if (compilerWindows) platform = "windows";
-    else if (compilerTarget == "aarch64-unknown-linux-gnu") platform = "linux-arm64";
-    else if (compilerTarget == "arm64-apple-darwin") platform = "macos-arm64";
+    const platform = platformDirectory(compilerTarget);
+    const compilerWindows = platform == "windows";
     const standalone = fs.existsSync(path.join(packageRoot, "runtime", "target.h"));
     let root = copy packageRoot;
     if (!standalone) root = path.join(packageRoot, platform);
@@ -344,10 +361,10 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
         fs.renameSync(source, destination);
         print(destination);
     } else if (status == 0) {
-        const tools = prepareToolchain(packageRoot, standalone, hostTarget() == opts.target);
+        const tools = prepareToolchain(packageRoot, standalone, platformDirectory(hostTarget()), hostTarget() == opts.target);
         const args: string[] = ["--target=" + opts.target, "-std=gnu11", "-Werror=literal-range", copy opts.optimization,
             "-I", path.join(root, "runtime"), copy source];
-        if (opts.target == "arm64-apple-darwin") args.push("-mmacosx-version-min=11.0");
+        if (darwinTarget(opts.target)) args.push("-mmacosx-version-min=11.0");
         append(args, opts.definitions);
         if (opts.command == "check") {
             args.push("-fsyntax-only");
