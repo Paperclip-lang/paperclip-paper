@@ -1,4 +1,4 @@
-import { fs } from "std:fs";
+import { fs, FsError } from "std:fs";
 import { child_process } from "std:child_process";
 import { io } from "std:io";
 import { bytes } from "std:bytes";
@@ -46,7 +46,7 @@ function usage(): void {
     print("  --no-stack-trace  Return empty exception stack traces");
 }
 
-function archivePath(value: string): string {
+function archivePath(value: string): string throws FsError {
     const file = path.resolve(value);
     const extension = path.extname(file);
     if ((extension != ".a" && extension != ".lib") || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
@@ -68,7 +68,7 @@ function staticFfiDefinition(library: string): string {
     return move result;
 }
 
-function validateStaticFfi(source: string, definitions: string[]): bool {
+function validateStaticFfi(source: string, definitions: string[]): bool throws FsError {
     if (definitions.length == 0) return true;
     const lines = fs.readFileSync(source, "utf8").split("\n");
     for (let i: usize = 0; i < definitions.length; i++) {
@@ -100,7 +100,7 @@ function validLinkLibrary(name: string): bool {
     return true;
 }
 
-function options(args: string[], target: string): Options {
+function options(args: string[], target: string): Options throws FsError {
     const command = copy args[1];
     if (command != "check" && command != "run" && command != "build" && command != "emit-ir") {
         fail("unknown command " + command);
@@ -174,9 +174,11 @@ function execute(file: string, args: string[], windows: bool, directory: string,
     return runAttached(file, args, directory, output);
 }
 
-function compile(compiler: string, directory: string, opts: Options, windows: bool, output: string, stage: string): i32 {
-    if (windows && process.platform != "win32") process.env.PAPER_BOOT_SOURCE = "Z:" + opts.source;
-    else process.env.PAPER_BOOT_SOURCE = copy opts.source;
+function compile(compiler: string, directory: string, root: string, opts: Options, windows: bool, output: string, stage: string): i32 {
+    let prefix = "";
+    if (windows && process.platform != "win32") prefix = "Z:";
+    process.env.PAPER_BOOT_SOURCE = prefix + opts.source;
+    process.env.PAPER_BOOT_RUNTIME = prefix + path.join(root, "runtime");
     process.env.PAPER_BOOT_IR = copy stage;
     process.env.PAPER_BOOT_TARGET = copy opts.target;
     if (opts.stackTrace) process.env.PAPER_BOOT_STACK_TRACE = "1";
@@ -184,6 +186,7 @@ function compile(compiler: string, directory: string, opts: Options, windows: bo
     const args: string[] = [];
     const status = execute(compiler, args, windows, directory, output);
     process.env.unset("PAPER_BOOT_SOURCE");
+    process.env.unset("PAPER_BOOT_RUNTIME");
     process.env.unset("PAPER_BOOT_IR");
     process.env.unset("PAPER_BOOT_TARGET");
     process.env.unset("PAPER_BOOT_STACK_TRACE");
@@ -202,7 +205,7 @@ function append(args: string[], extra: string[]): void {
     for (let i: usize = 0; i < extra.length; i++) args.push(copy extra[i]);
 }
 
-function tlsArguments(args: string[], bundled: string, configured: string, windows: bool, darwin: bool): void {
+function tlsArguments(args: string[], bundled: string, configured: string, windows: bool, darwin: bool): void throws FsError {
     let prefix = copy configured;
     if (prefix.length == 0) prefix = copy bundled;
     if (darwin && prefix.length == 0) {
@@ -238,7 +241,7 @@ function darwinTarget(target: string): bool {
     return target == "arm64-apple-darwin" || target == "x86_64-apple-darwin";
 }
 
-function runtimeArguments(args: string[], source: string, root: string, openssl: string, target: string, shared: bool): void {
+function runtimeArguments(args: string[], source: string, root: string, openssl: string, target: string, shared: bool): void throws FsError {
     const windows = target == "x86_64-w64-windows-gnu";
     const darwin = darwinTarget(target);
     const input = io.openRead(source);
@@ -298,19 +301,19 @@ function outputExtension(output: string): string {
     return bytes.toString(lowercase);
 }
 
-function checkedOutputPath(candidate: string): string {
+function checkedOutputPath(candidate: string): string throws FsError {
     let output = copy candidate;
     if (fs.existsSync(output)) output = fs.realpathSync(output);
     if (outputExtension(output) == ".paper") fail("refusing to overwrite a Paper source file");
     return move output;
 }
 
-function outputPath(opts: Options, extension: string): string {
+function outputPath(opts: Options, extension: string): string throws FsError {
     if (opts.output.length != 0) return checkedOutputPath(opts.output);
     return checkedOutputPath(path.resolve(path.basename(opts.source, ".paper") + extension));
 }
 
-function runnerVersion(root: string): string {
+function runnerVersion(root: string): string throws FsError {
     const version = path.join(root, "VERSION");
     if (fs.existsSync(version)) return fs.readFileSync(version, "utf8").trim();
     const manifest = path.join(root, "paperclip.json");
@@ -349,7 +352,7 @@ function platformDirectory(target: string): string {
     return "linux";
 }
 
-function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string): i32 {
+function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string): i32 throws FsError {
     const platform = platformDirectory(compilerTarget);
     const compilerWindows = platform == "windows";
     const standalone = fs.existsSync(path.join(packageRoot, "runtime", "target.h"));
@@ -368,7 +371,7 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
     if (opts.command == "emit-ir" && (opts.stage == "hir" || opts.stage == "mir" || opts.stage == "c")) {
         let stage = copy opts.stage;
         if (stage == "c") stage = "";
-        return compile(compiler, directory, opts, compilerWindows, "", stage);
+        return compile(compiler, directory, root, opts, compilerWindows, "", stage);
     }
 
     const windows = opts.target == "x86_64-w64-windows-gnu";
@@ -394,9 +397,9 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
     let stage = "";
     if (shared) stage = "shared";
     else if (opts.command == "check") stage = "check";
-    let status = compile(compiler, directory, opts, compilerWindows, source, stage);
+    let status = compile(compiler, directory, root, opts, compilerWindows, source, stage);
     if (status == 0 && !validateStaticFfi(source, opts.definitions)) status = 1;
-    if (status == 0 && shared) status = compile(compiler, directory, opts, compilerWindows, header, "header");
+    if (status == 0 && shared) status = compile(compiler, directory, root, opts, compilerWindows, header, "header");
     if (status == 0 && opts.command == "build" && opts.format == "c") {
         fs.renameSync(source, destination);
         print(destination);
@@ -457,7 +460,7 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
     return status;
 }
 
-function main(): void {
+function start(): void throws FsError {
     const args = process.argv;
     if (args.length == 1 || args[1] == "--help" || args[1] == "-h") {
         usage();
@@ -473,4 +476,9 @@ function main(): void {
     const opts = options(args, target);
     const status = buildOrRun(opts, root, target);
     if (status != 0) process.exit(status);
+}
+
+function main(): void {
+    try { start(); }
+    catch (error: FsError) { fail(`${error.code}: ${error.operation} '${error.path}': ${error.message}`); }
 }

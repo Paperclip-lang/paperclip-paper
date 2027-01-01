@@ -1,5 +1,5 @@
 import { child_process } from "std:child_process";
-import { fs } from "std:fs";
+import { fs, FsError } from "std:fs";
 import { JSON } from "std:json";
 import { path } from "std:path";
 import { process } from "std:process";
@@ -61,7 +61,7 @@ function validDigest(digest: string): bool {
     return true;
 }
 
-function installCache(staging: string, destination: string, clang: string, windows: bool): void {
+function installCache(staging: string, destination: string, clang: string, windows: bool): void throws FsError {
     // Both paths are next to each other. A concurrent unpack can win the rename.
     if (windows) {
         process.env.PAPER_DRIVER_STAGING = copy staging;
@@ -80,7 +80,7 @@ function installCache(staging: string, destination: string, clang: string, windo
     if (!fs.existsSync(clang)) fail("could not activate the bundled toolchain cache");
 }
 
-export function prepareToolchain(root: string, standalone: bool, platform: string, nativeTarget: bool): Toolchain {
+export function prepareToolchain(root: string, standalone: bool, platform: string, nativeTarget: bool): Toolchain throws FsError {
     const override = process.env.PAPER_CLANG;
     if (override.length != 0) return new Toolchain(override, "");
     if (standalone) return new Toolchain("clang", "");
