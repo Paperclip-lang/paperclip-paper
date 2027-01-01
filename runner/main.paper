@@ -40,7 +40,7 @@ function usage(): void {
     print("Usage");
     print("  paper check <source.paper>");
     print("  paper run <source.paper> [-O0|-O2] [-- arguments...]");
-    print("  paper build <source.paper> [-O0|-O2] [--emit native|c|llvm-ir|llvm-bc] [-o output] [--target triple]");
+    print("  paper build <source.paper> [-O0|-O2] [--emit native|shared|c|llvm-ir|llvm-bc] [-o output] [--target triple]");
     print("  paper emit-ir <source.paper> [--stage hir|mir|c|llvm] [-O0|-O2] [--target triple]");
     print("  Native link options: --static-ffi library archive, --link-archive archive, --link-lib name");
     print("  --no-stack-trace  Return empty exception stack traces");
@@ -151,10 +151,12 @@ function options(args: string[], target: string): Options {
         opts.target != "aarch64-unknown-linux-gnu" && !darwinTarget(opts.target)) {
         fail("supported targets are x86_64-unknown-linux-gnu, x86_64-w64-windows-gnu, aarch64-unknown-linux-gnu, arm64-apple-darwin, x86_64-apple-darwin");
     }
-    if (opts.format != "native" && opts.format != "c" && opts.format != "llvm-ir" && opts.format != "llvm-bc") {
+    if (opts.format != "native" && opts.format != "shared" && opts.format != "c" && opts.format != "llvm-ir" && opts.format != "llvm-bc") {
         fail("unsupported format " + opts.format);
     }
-    if (opts.format != "native" && opts.link.length != 0) fail("native link options require native output");
+    if (opts.format != "native" && opts.format != "shared" && opts.link.length != 0) {
+        fail("native link options require native or shared output");
+    }
     if (opts.stage != "hir" && opts.stage != "mir" && opts.stage != "c" && opts.stage != "llvm") {
         fail("unsupported IR stage " + opts.stage);
     }
@@ -236,7 +238,7 @@ function darwinTarget(target: string): bool {
     return target == "arm64-apple-darwin" || target == "x86_64-apple-darwin";
 }
 
-function runtimeArguments(args: string[], source: string, root: string, openssl: string, target: string): void {
+function runtimeArguments(args: string[], source: string, root: string, openssl: string, target: string, shared: bool): void {
     const windows = target == "x86_64-w64-windows-gnu";
     const darwin = darwinTarget(target);
     const input = io.openRead(source);
@@ -252,7 +254,7 @@ function runtimeArguments(args: string[], source: string, root: string, openssl:
     }
     const hasProcess = feature(lines, "PROCESS");
     const hasChild = feature(lines, "CHILD_PROCESS");
-    if (windows && hasProcess) args.push("-municode");
+    if (!shared && windows && hasProcess) args.push("-municode");
     if (!windows && hasChild && !hasProcess) args.push(path.join(root, "runtime", "process.c"));
     if (!windows && !darwin && (hasProcess || hasChild || feature(lines, "SYNCHRONIZATION") || feature(lines, "IO"))) {
         args.push("-pthread");
@@ -274,7 +276,13 @@ function runtimeArguments(args: string[], source: string, root: string, openssl:
     if (!windows && !darwin) args.push("-ldl");
 }
 
-function suffix(format: string, windows: bool): string {
+function suffix(format: string, target: string): string {
+    const windows = target == "x86_64-w64-windows-gnu";
+    if (format == "shared") {
+        if (windows) return ".dll";
+        if (darwinTarget(target)) return ".dylib";
+        return ".so";
+    }
     if (format == "c") return ".c";
     if (format == "llvm-ir") return ".ll";
     if (format == "llvm-bc") return ".bc";
@@ -282,17 +290,24 @@ function suffix(format: string, windows: bool): string {
     return "";
 }
 
-function outputPath(opts: Options, extension: string): string {
-    let output = copy opts.output;
-    if (output.length == 0) output = path.resolve(path.basename(opts.source, ".paper") + extension);
-    if (fs.existsSync(output)) output = fs.realpathSync(output);
-    const ext = path.extname(output);
-    const lowercase = bytes.fromString(ext);
+function outputExtension(output: string): string {
+    const lowercase = bytes.fromString(path.extname(output));
     for (let i: usize = 0; i < lowercase.length; i++) {
         if (lowercase[i] >= 65 && lowercase[i] <= 90) lowercase[i] = lowercase[i] + 32;
     }
-    if (bytes.toString(lowercase) == ".paper") fail("refusing to overwrite a Paper source file");
+    return bytes.toString(lowercase);
+}
+
+function checkedOutputPath(candidate: string): string {
+    let output = copy candidate;
+    if (fs.existsSync(output)) output = fs.realpathSync(output);
+    if (outputExtension(output) == ".paper") fail("refusing to overwrite a Paper source file");
     return move output;
+}
+
+function outputPath(opts: Options, extension: string): string {
+    if (opts.output.length != 0) return checkedOutputPath(opts.output);
+    return checkedOutputPath(path.resolve(path.basename(opts.source, ".paper") + extension));
 }
 
 function runnerVersion(root: string): string {
@@ -357,18 +372,31 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
     }
 
     const windows = opts.target == "x86_64-w64-windows-gnu";
-    const extension = suffix(opts.format, windows);
+    const shared = opts.format == "shared";
+    const extension = suffix(opts.format, opts.target);
     let destination = "";
+    let headerDestination = "";
     let temp = temporaryRoot();
     if (opts.command == "build") {
         destination = outputPath(opts, extension);
         temp = path.dirname(destination);
+        if (shared) {
+            if (outputExtension(destination) == ".h") fail("shared library output cannot be a C header");
+            const stem = path.basename(destination, path.extname(destination));
+            headerDestination = checkedOutputPath(path.join(temp, stem + ".h"));
+            if (headerDestination == destination) fail("shared library and header require different output paths");
+        }
     }
     fs.mkdirSync(temp, { recursive: true });
     const work = fs.mkdtempSync(path.join(temp, ".paper-build-"));
     const source = path.join(work, "program.c");
-    let status = compile(compiler, directory, opts, compilerWindows, source, "");
+    const header = path.join(work, "program.h");
+    let stage = "";
+    if (shared) stage = "shared";
+    else if (opts.command == "check") stage = "check";
+    let status = compile(compiler, directory, opts, compilerWindows, source, stage);
     if (status == 0 && !validateStaticFfi(source, opts.definitions)) status = 1;
+    if (status == 0 && shared) status = compile(compiler, directory, opts, compilerWindows, header, "header");
     if (status == 0 && opts.command == "build" && opts.format == "c") {
         fs.renameSync(source, destination);
         print(destination);
@@ -385,9 +413,24 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
             append(args, ["-S", "-emit-llvm", "-o", "-"]);
             status = runAttached(tools.clang, args, "", "");
         } else {
-            const artifact = path.join(work, "program" + extension);
-            if (opts.format == "native") {
-                runtimeArguments(args, source, root, tools.openssl, opts.target);
+            let artifact = path.join(work, "program" + extension);
+            if (shared) {
+                const libraryDir = path.join(work, "library");
+                fs.mkdirSync(libraryDir);
+                artifact = path.join(libraryDir, path.basename(destination));
+            }
+            if (opts.format == "native" || shared) {
+                if (shared) {
+                    if (darwinTarget(opts.target)) args.push("-dynamiclib");
+                    else args.push("-shared");
+                    if (!windows) append(args, ["-fPIC", "-fvisibility=hidden"]);
+                    if (darwinTarget(opts.target)) {
+                        append(args, ["-Xlinker", "-install_name", "-Xlinker", "@rpath/" + path.basename(destination)]);
+                    } else if (!windows) {
+                        append(args, ["-Wl,-z,defs", "-Xlinker", "-soname", "-Xlinker", path.basename(destination)]);
+                    }
+                }
+                runtimeArguments(args, source, root, tools.openssl, opts.target, shared);
                 append(args, opts.link);
             }
             else {
@@ -402,6 +445,10 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
                 else {
                     fs.renameSync(artifact, destination);
                     print(destination);
+                    if (shared) {
+                        fs.renameSync(header, headerDestination);
+                        print(headerDestination);
+                    }
                 }
             }
         }
