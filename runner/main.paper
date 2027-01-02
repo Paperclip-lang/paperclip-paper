@@ -40,7 +40,7 @@ function usage(): void {
     print("Usage");
     print("  paper check <source.paper>");
     print("  paper run <source.paper> [-O0|-O2] [-- arguments...]");
-    print("  paper build <source.paper> [-O0|-O2] [--emit native|shared|c|llvm-ir|llvm-bc] [-o output] [--target triple]");
+    print("  paper build <source.paper> [-O0|-O2] [--emit native|shared|c|llvm-ir|llvm-bc|boogie] [-o output] [--target triple]");
     print("  paper emit-ir <source.paper> [--stage hir|mir|c|llvm] [-O0|-O2] [--target triple]");
     print("  Native link options: --static-ffi library archive, --link-archive archive, --link-lib name");
     print("  --no-stack-trace  Return empty exception stack traces");
@@ -151,7 +151,8 @@ function options(args: string[], target: string): Options throws FsError {
         opts.target != "aarch64-unknown-linux-gnu" && !darwinTarget(opts.target)) {
         fail("supported targets are x86_64-unknown-linux-gnu, x86_64-w64-windows-gnu, aarch64-unknown-linux-gnu, arm64-apple-darwin, x86_64-apple-darwin");
     }
-    if (opts.format != "native" && opts.format != "shared" && opts.format != "c" && opts.format != "llvm-ir" && opts.format != "llvm-bc") {
+    if (opts.format != "native" && opts.format != "shared" && opts.format != "c" &&
+        opts.format != "llvm-ir" && opts.format != "llvm-bc" && opts.format != "boogie") {
         fail("unsupported format " + opts.format);
     }
     if (opts.format != "native" && opts.format != "shared" && opts.link.length != 0) {
@@ -287,6 +288,7 @@ function suffix(format: string, target: string): string {
         return ".so";
     }
     if (format == "c") return ".c";
+    if (format == "boogie") return ".bpl";
     if (format == "llvm-ir") return ".ll";
     if (format == "llvm-bc") return ".bc";
     if (windows) return ".exe";
@@ -376,6 +378,7 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
 
     const windows = opts.target == "x86_64-w64-windows-gnu";
     const shared = opts.format == "shared";
+    const boogie = opts.format == "boogie";
     const extension = suffix(opts.format, opts.target);
     let destination = "";
     let headerDestination = "";
@@ -395,12 +398,21 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
     const source = path.join(work, "program.c");
     const header = path.join(work, "program.h");
     let stage = "";
-    if (shared) stage = "shared";
+    if (boogie) stage = "boogie";
+    else if (shared) stage = "shared";
     else if (opts.command == "check") stage = "check";
     let status = compile(compiler, directory, root, opts, compilerWindows, source, stage);
-    if (status == 0 && !validateStaticFfi(source, opts.definitions)) status = 1;
+    if (status == 0 && boogie) {
+        const marker = "// Generated from Paper MIR.";
+        const generated = fs.readFileSync(source, "utf8");
+        if (generated.length < marker.length || generated.slice(0, marker.length) != marker) {
+            fs.rmSync(work, { recursive: true, force: true });
+            fail("bundled compiler does not support Boogie emission");
+        }
+    }
+    if (status == 0 && !boogie && !validateStaticFfi(source, opts.definitions)) status = 1;
     if (status == 0 && shared) status = compile(compiler, directory, root, opts, compilerWindows, header, "header");
-    if (status == 0 && opts.command == "build" && opts.format == "c") {
+    if (status == 0 && opts.command == "build" && (opts.format == "c" || boogie)) {
         fs.renameSync(source, destination);
         print(destination);
     } else if (status == 0) {
