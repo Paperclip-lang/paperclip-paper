@@ -59,8 +59,8 @@ function staticFfiDefinition(library: string): string {
     if (library.length == 0) fail("expected a unique FFI library name");
     const digits = "0123456789abcdef";
     let result = "-DPAPER_STATIC_FFI_";
-    for (let i: usize = 0; i < library.length; i++) {
-        const byte = library[i] as usize;
+    for (const unit of library) {
+        const byte = unit as usize;
         const high = byte / 16;
         const low = byte % 16;
         result = result + digits.slice(high, high + 1) + digits.slice(low, low + 1);
@@ -92,7 +92,7 @@ function validateStaticFfi(source: string, definitions: string[]): bool throws F
 function validLinkLibrary(name: string): bool {
     if (name.length == 0) return false;
     for (let i: usize = 0; i < name.length; i++) {
-        const byte = name[i];
+        const byte = name.byteAt(i);
         if ((byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) ||
             (byte >= 97 && byte <= 122) || byte == 95) continue;
         if (i == 0 || (byte != 46 && byte != 43 && byte != 45)) return false;
