@@ -242,6 +242,12 @@ function darwinTarget(target: string): bool {
     return target == "arm64-apple-darwin" || target == "x86_64-apple-darwin";
 }
 
+function addRuntimeSource(args: string[], root: string, file: string, shared: bool): void {
+    if (shared) append(args, ["-x", "c"]);
+    args.push(path.join(root, "runtime", file));
+    if (shared) append(args, ["-x", "none"]);
+}
+
 function runtimeArguments(args: string[], source: string, root: string, openssl: string, target: string, shared: bool): void throws FsError {
     const windows = target == "x86_64-w64-windows-gnu";
     const darwin = darwinTarget(target);
@@ -254,12 +260,12 @@ function runtimeArguments(args: string[], source: string, root: string, openssl:
         "child_process.c", "net.c", "http.c", "io.c"];
     args.push("-lm");
     for (let i: usize = 0; i < names.length; i++) {
-        if (feature(lines, names[i])) args.push(path.join(root, "runtime", files[i]));
+        if (feature(lines, names[i])) addRuntimeSource(args, root, files[i], shared);
     }
     const hasProcess = feature(lines, "PROCESS");
     const hasChild = feature(lines, "CHILD_PROCESS");
     if (!shared && windows && hasProcess) args.push("-municode");
-    if (!windows && hasChild && !hasProcess) args.push(path.join(root, "runtime", "process.c"));
+    if (!windows && hasChild && !hasProcess) addRuntimeSource(args, root, "process.c", shared);
     if (!windows && !darwin && (hasProcess || hasChild || feature(lines, "SYNCHRONIZATION") || feature(lines, "IO"))) {
         args.push("-pthread");
     }
@@ -274,7 +280,7 @@ function runtimeArguments(args: string[], source: string, root: string, openssl:
             const candidate = path.join(root, "build", "openssl", platformDirectory(target));
             if (fs.existsSync(candidate)) bundled = copy candidate;
         }
-        args.push(path.join(root, "runtime", "tls.c"));
+        addRuntimeSource(args, root, "tls.c", shared);
         tlsArguments(args, bundled, process.env.PAPER_OPENSSL_ROOT, windows, darwin);
     }
     if (!windows && !darwin) args.push("-ldl");
@@ -417,8 +423,12 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
         print(destination);
     } else if (status == 0) {
         const tools = prepareToolchain(packageRoot, standalone, platformDirectory(hostTarget()), hostTarget() == opts.target);
-        const args: string[] = ["--target=" + opts.target, "-std=gnu11", "-Werror=literal-range", copy opts.optimization,
-            "-I", path.join(root, "runtime"), copy source];
+        const args: string[] = ["--target=" + opts.target, "-Werror=literal-range", copy opts.optimization,
+            "-I", path.join(root, "runtime")];
+        if (shared) {
+            append(args, ["--driver-mode=g++", "-fexceptions", "-DPAPER_SHARED_RUNTIME", "-x", "c", copy source, "-x", "none"]);
+            if (windows) append(args, ["-static-libstdc++", "-static-libgcc"]);
+        } else append(args, ["-std=gnu11", copy source]);
         if (darwinTarget(opts.target)) args.push("-mmacosx-version-min=11.0");
         append(args, opts.definitions);
         if (opts.command == "check") {
@@ -446,6 +456,7 @@ function buildOrRun(opts: Options, packageRoot: string, compilerTarget: string):
                     }
                 }
                 runtimeArguments(args, source, root, tools.openssl, opts.target, shared);
+                if (shared) args.push(path.join(root, "runtime", "c_export.cpp"));
                 append(args, opts.link);
             }
             else {
