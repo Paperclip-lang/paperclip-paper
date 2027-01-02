@@ -53,9 +53,8 @@ function cacheRoot(windows: bool): string {
 }
 
 function validDigest(digest: string): bool {
-    if (digest.length != 64) return false;
-    for (let i: usize = 0; i < digest.length; i++) {
-        const c = digest[i];
+    if (digest.byteLength != 64) return false;
+    for (const c of digest) {
         if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) return false;
     }
     return true;

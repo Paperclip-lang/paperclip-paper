@@ -52,7 +52,7 @@ function shellQuote(value: string): string {
     let text = "'";
     let first: usize = 0;
     for (let i: usize = 0; i < value.length; i++) {
-        if (value[i] == 39) {
+        if (value[i] == "'") {
             text = text + value[first:i] + "'\\''";
             first = i + 1;
         }
@@ -65,9 +65,9 @@ function windowsQuote(value: string): string {
     let first: usize = 0;
     let slashes: usize = 0;
     for (let i: usize = 0; i < value.length; i++) {
-        if (value[i] == 92) slashes++;
+        if (value[i] == "\\") slashes++;
         else {
-            if (value[i] == 34) {
+            if (value[i] == "\"") {
                 text = text + value[first:i] + value[i - slashes:i] + "\\\"";
                 first = i + 1;
             }
